@@ -45,7 +45,8 @@ for everyone**. It is kept in three places, and never in the repository:
 **The key before it.** The Expo app was signed with the debug key of React Native's template, which is public.
 `native-android/signing/lineage` is that key's statement that the release key follows it, and holds no secret. It is
 signed into every release, so that one updates an installed `v1.2.0` or `v2.5` in place and finds its data. The old key
-was left no other right: nothing signed with it can update a phone that has a native release. Until then such a phone
+keeps two rights, its installed data and its permissions: both apps declare the same permission of androidx, and Android
+refuses the update without the second. Nothing signed with it can update a phone that has a native release. Until then such a phone
 trusts anyone's APK, which is a reason to update it. Keep the lineage for as long as an Expo app may still be installed.
 
 ```sh
