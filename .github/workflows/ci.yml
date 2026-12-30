@@ -1,0 +1,207 @@
+name: CI
+
+# One warm machine builds, lints and tests in a single Gradle run, and hands its APKs to one small machine with an
+# emulator. The workspace lives on a Blacksmith sticky disk, so a push compiles only what it changed. Files that
+# already passed, such as a merge of a pull request that was up to date, are not checked again. What is merged and
+# passes becomes the next preview on the releases page. `scripts/ship.py test` starts this by hand; docs/CI.md has
+# the rest.
+
+on:
+  push:
+    branches: [main]
+    # Documentation cannot change a build or a test, so it does not start one.
+    paths-ignore: &documentation
+      - '**/*.md'
+      - 'reference/**'
+      - 'docs/**'
+      - 'LICENSE'
+  pull_request:
+    paths-ignore: *documentation
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Run everything from clean, even if these files already passed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write # Shows scripts/artifacts.py's store which run this is.
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # A merge goes on to publish a preview, which must not be cut off halfway.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    timeout-minutes: 25
+    outputs:
+      fingerprint: ${{ steps.plan.outputs.fingerprint }}
+      device: ${{ steps.apks.outputs.device }}
+    steps:
+      - name: Mount the warm workspace
+        id: disk
+        # Someone else's pull request starts from nothing and leaves nothing: what it builds is not ours to keep.
+        if: ${{ !inputs.force && !github.event.pull_request.head.repo.fork && startsWith(vars.CI_RUNNER || 'blacksmith', 'blacksmith') }}
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c # v1.8.0
+        with:
+          key: ${{ github.repository }}-workspace-v1
+          path: /mnt/workspace
+          commit: on-change
+      # Bound here instead of mounted here: the runner stands in this folder, so a disk in it could never be let go.
+      - name: Put it where the runner works
+        if: steps.disk.outcome == 'success'
+        run: sudo mount --bind /mnt/workspace "$GITHUB_WORKSPACE"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          clean: false # The build folders are the point.
+          persist-credentials: false
+
+      - name: Have these files passed before?
+        id: plan
+        run: python3 -B scripts/ship.py plan check device ${{ inputs.force && '--force' || '' }}
+
+      - uses: ./.github/actions/setup
+        if: steps.plan.outputs.check == 'true' || steps.plan.outputs.device == 'true'
+        with:
+          java: 17
+          sdk: platforms;android-37.0 build-tools;36.0.0
+
+      - name: Build, lint and test
+        if: steps.plan.outputs.check == 'true' || steps.plan.outputs.device == 'true'
+        run: scripts/ci.sh
+
+      - name: Report results
+        if: ${{ !cancelled() && (steps.plan.outputs.check == 'true' || steps.plan.outputs.device == 'true') }}
+        run: >-
+          python3 -B scripts/ci_report.py --title 'JVM tests'
+          --junit native-android/app/build/test-results/testDebugUnitTest
+          --lint native-android/app/build/reports/lint-results-debug.xml
+
+      - name: Name the APKs
+        id: apks
+        if: steps.plan.outputs.check == 'true' || steps.plan.outputs.device == 'true'
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DEVICE: ${{ steps.plan.outputs.device }}
+        run: |
+          rm -rf out && mkdir out
+          cp native-android/app/build/outputs/apk/debug/app-debug.apk "out/Pharmacy-Pocket-${SHA:0:7}-debug.apk"
+          cp native-android/app/build/outputs/apk/androidTest/debug/*.apk out/androidTest.apk
+          # The emulator gets the APKs from the store, which takes nothing from a fork.
+          [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ] || DEVICE=false
+          echo "device=$DEVICE" >> "$GITHUB_OUTPUT"
+
+      - name: Link the installable APK
+        if: steps.apks.outcome == 'success'
+        continue-on-error: true # What was built and tested is no worse for it.
+        run: python3 -B scripts/artifacts.py put apk out/Pharmacy-Pocket-*-debug.apk
+
+      - name: Hand both APKs to the emulator
+        if: steps.apks.outputs.device == 'true'
+        run: python3 -B scripts/artifacts.py put device-apks out --hours 6 --quiet
+
+      - name: Keep the reports of what failed
+        if: failure() && steps.plan.outputs.check == 'true'
+        run: >-
+          python3 -B scripts/artifacts.py put reports --zip reports.zip --hours 72 --optional
+          native-android/app/build/reports/tests/ native-android/app/build/reports/lint-results-debug.html
+
+      - name: Remember that these files passed
+        if: steps.plan.outputs.check == 'true'
+        continue-on-error: true
+        run: python3 -B scripts/artifacts.py pass "check-${{ steps.plan.outputs.fingerprint }}"
+
+      # The last step before the action that mounted the disk saves it.
+      - name: Let go of the disk
+        if: ${{ always() && steps.disk.outcome == 'success' }}
+        run: |
+          pkill java || true # The daemons of Gradle and Kotlin.
+          timeout 20 sh -c 'while pgrep java; do sleep 0.2; done' >/dev/null || true
+          cd /
+          sudo umount -l "$GITHUB_WORKSPACE"
+
+  device:
+    name: Android 15 device tests
+    needs: check
+    if: needs.check.outputs.device == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Fetch the APKs
+        run: python3 -B scripts/artifacts.py get device-apks --to apks
+      - name: Allow hardware acceleration
+        run: sudo chmod 666 /dev/kvm
+      - name: Restore the prepared emulator
+        id: emulator
+        uses: actions/cache/restore@v5
+        with:
+          path: &emulator |
+            /usr/local/lib/android/sdk/emulator
+            /usr/local/lib/android/sdk/system-images/android-35
+            ~/.android/avd
+          key: emulator-v1-${{ hashFiles('scripts/ci-emulator.sh') }}
+      - name: Prepare the emulator
+        if: steps.emulator.outputs.cache-hit != 'true'
+        run: scripts/ci-emulator.sh prepare
+      - name: Save the prepared emulator
+        if: steps.emulator.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: *emulator
+          key: ${{ steps.emulator.outputs.cache-primary-key }}
+      - name: Start the emulator
+        run: scripts/ci-emulator.sh start
+      - name: Run the instrumentation tests
+        run: scripts/ci-android-tests.sh apks
+      - name: Report results
+        if: ${{ !cancelled() }}
+        run: python3 -B scripts/ci_report.py --title 'Android 15 device tests' --instrumentation ci-evidence/instrumentation.txt
+      - name: Keep the evidence of what failed
+        if: failure()
+        run: python3 -B scripts/artifacts.py put device-evidence ci-evidence/ --zip device-evidence.zip --hours 72 --optional
+      - name: Remember that these files passed
+        continue-on-error: true
+        run: python3 -B scripts/artifacts.py pass "device-${{ needs.check.outputs.fingerprint }}"
+
+  # Skipped tests are ones these files passed before, so only a failure holds the preview back.
+  preview:
+    name: Preview
+    needs: [check, device]
+    if: ${{ !cancelled() && !failure() && github.event_name == 'push' }}
+    permissions: # What release.yml may ask for. It publishes nothing here, and is handed no secret.
+      contents: write
+      id-token: write
+      pull-requests: read
+    uses: ./.github/workflows/release.yml
+    with:
+      source: ${{ github.sha }}
+
+  publish-preview:
+    name: Publish the preview
+    needs: preview
+    if: ${{ !cancelled() && needs.preview.result == 'success' }}
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.preview.outputs.name }}
+          VERSION: ${{ needs.preview.outputs.version }}
+          CODE: ${{ needs.preview.outputs.code }}
+        run: |
+          python3 -B scripts/artifacts.py get "release-$NAME" --to out/signed
+          python3 -B scripts/previews.py publish out/signed --version "$VERSION" --code "$CODE" --commit "$GITHUB_SHA"

@@ -1,0 +1,21 @@
+# What scripts/ship.py needs to know about this repository. The script itself is the same file in all of them.
+name = "Pharmacy-Pocket"
+
+[ci]
+# Files that cannot change a build or a test. Everything else counts towards "these files already passed".
+ignore = ["*.md", "LICENSE", "docs/*", "reference/*"]
+
+[release]
+# The first native release. v1.2.0 and v2.5 were the Expo app, so this one is asked for by its number.
+first_version = "3.0.0"
+package = "com.aqsama.pharmacypocket"
+# Builds that are no release are an app of their own, "Pharmacy Pocket Preview", which lives beside the real one.
+preview_package = "com.aqsama.pharmacypocket.native"
+# Add `certificate = "…"`, the SHA-256 of the release key in small letters without colons, before the first release:
+# nothing is published without it, nor when it is signed with another key. docs/RELEASING.md says how.
+
+# A public key, kept in the repository so that anyone's preview installs over any other. Never used for a release.
+[release.preview_key]
+file = "native-android/signing/preview.jks"
+password = "pharmacy-pocket-preview"
+alias = "preview"

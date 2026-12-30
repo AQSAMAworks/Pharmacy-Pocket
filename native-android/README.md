@@ -17,34 +17,31 @@ June is a design and implementation reference only; production Pharmacy Pocket c
 - Production: `Pharmacy Pocket` — `com.aqsama.pharmacypocket`
 - Preview: `Pharmacy Pocket Preview` — `com.aqsama.pharmacypocket.native`
 - Debug/CI: `Pharmacy Pocket Dev` — `com.aqsama.pharmacypocket.debug`
-- Production version source: `VERSION`
 
 The preview is an optimized release-style build signed with the repository's intentionally public preview-only key. It is a separate installable identity from production and can update earlier native previews in place. Debug builds remain the short-lived CI/development identity.
 
 ## Build
 
-Requirements: JDK 17, Android SDK 37, Build Tools 36.0.0, and Gradle 9.6.
+Requirements: JDK 17, Android SDK 37 and Build Tools 36.0.0. The wrapper brings Gradle.
 
 ```sh
-gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
-gradle --no-daemon lintPreview assemblePreview
+./gradlew testDebugUnitTest lintDebug assembleDebug
+./gradlew lintPreview assemblePreview
 ```
 
 The plain `assemblePreview` command is suitable for a fresh install. To install a locally built preview **over an already published preview**, give it a `versionCode` greater than the one currently installed:
 
 ```sh
-gradle --no-daemon lintPreview assemblePreview -PversionCode=<higher-version-code>
+./gradlew lintPreview assemblePreview -PversionCode=<higher-version-code>
 ```
 
-For example, if the installed preview has version code `30000025`, build the local update with `-PversionCode=30000026` or higher. The GitHub preview workflow assigns these monotonically automatically; the override is only needed for local side-loading over an existing preview.
+CI's version codes are the date and minute of the build, such as `261230412`.
 
-A production release build intentionally requires the release-signing environment variables documented in `../RELEASING.md`. Without them, release packaging fails clearly instead of producing an unsigned or debug-signed artifact.
+`assembleRelease` makes an unsigned APK: the release key is only ever in the signing job of `release.yml`.
 
 ## Preview channel
 
-After native changes reach `main`, the **Android Preview Release** workflow builds the optimized preview APK and publishes it as a GitHub **Pre-release**. This is the normal installable testing channel before production releases.
-
-Production remains separate and is published only from an explicit semantic version tag.
+What is merged and passes CI is published as Pharmacy Pocket Preview on the releases page. Production is published only when someone asks for a version.
 
 ## Data migration and backup compatibility
 
@@ -64,7 +61,7 @@ The source code for the obsolete Expo application is no longer required for this
 - JSON backup/import compatibility
 - Light/dark/system themes and large-text mode
 
-See `../RELEASING.md` for preview and production release instructions.
+See `../docs/RELEASING.md` for preview and production release instructions.
 
 ## Spreadsheet lists
 
@@ -122,7 +119,7 @@ merged-cell expansion and date-format conversion are not imported.
 To run the supplied workbook integration test without committing the source file:
 
 ```sh
-PHARMACY_SPREADSHEET_FIXTURE=/path/to/products-price.xlsx gradle testDebugUnitTest
+PHARMACY_SPREADSHEET_FIXTURE=/path/to/products-price.xlsx ./gradlew testDebugUnitTest
 ```
 
 ## Custom card fields and imported actions

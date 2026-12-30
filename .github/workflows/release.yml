@@ -1,0 +1,210 @@
+name: Release
+run-name: >-
+  ${{ inputs.publish && format('Release {0}', inputs.version) || format('Build {0}', inputs.source || 'main') }}
+
+# Builds, signs and, when asked, publishes the app. Start it with `scripts/ship.py build` or `scripts/ship.py release`,
+# or from the Actions tab. The inputs are the same as in sheaf, curiosity and FAndroidTerminal; docs/RELEASING.md
+# explains. ci.yml calls it for the preview of what was merged, and apk.yml for a pull request with the label `apk`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: What to build - a branch, tag, commit or pull request number
+        default: main
+      version:
+        description: patch, minor, major, beta, or an exact version such as 3.0.0
+        default: patch
+      publish:
+        description: Publish it as a GitHub release (merged commits only)
+        type: boolean
+        default: false
+      draft:
+        description: Leave the release as a draft
+        type: boolean
+        default: false
+      abis:
+        description: Processor types, such as arm64-v8a or arm64-v8a,x86_64 (empty = all)
+        default: ""
+      bundle:
+        description: Also make an Android App Bundle
+        type: boolean
+        default: false
+      notes:
+        description: A few words above the generated release notes
+        default: ""
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+    outputs:
+      name:
+        value: ${{ jobs.build.outputs.name }}
+      version:
+        value: ${{ jobs.build.outputs.version }}
+      code:
+        value: ${{ jobs.build.outputs.code }}
+      commit:
+        value: ${{ jobs.build.outputs.commit }}
+
+permissions:
+  contents: read
+  id-token: write # Shows scripts/artifacts.py's store which run this is.
+  pull-requests: read
+
+concurrency:
+  group: release-${{ inputs.publish && 'publish' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    timeout-minutes: 25
+    outputs:
+      commit: ${{ steps.what.outputs.commit }}
+      version: ${{ steps.what.outputs.version }}
+      code: ${{ steps.what.outputs.code }}
+      tag: ${{ steps.what.outputs.tag }}
+      name: ${{ steps.what.outputs.name }}
+      preview: ${{ steps.what.outputs.preview }}
+      package: ${{ steps.build.outputs.package }}
+    steps:
+      # A disk of its own: CI builds the debug app. Only merged code is written back, so a preview leaves nothing behind.
+      - name: Mount the warm workspace
+        id: disk
+        if: ${{ startsWith(vars.CI_RUNNER || 'blacksmith', 'blacksmith') }}
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c # v1.8.0
+        with:
+          key: ${{ github.repository }}-release-v1
+          path: /mnt/workspace
+          commit: ${{ (inputs.source == 'main' || (github.event_name == 'push' && inputs.source == github.sha)) && 'on-change' || 'false' }}
+      # Bound here instead of mounted here: the runner stands in this folder, so a disk in it could never be let go.
+      - name: Put it where the runner works
+        if: steps.disk.outcome == 'success'
+        run: sudo mount --bind /mnt/workspace "$GITHUB_WORKSPACE"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          clean: false
+          persist-credentials: false
+
+      # What is built may be older than these tools, or change them. The ones used here are always the workflow's own.
+      - name: Settle the commit and the version
+        id: what
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.source }}
+          VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ inputs.publish || false }}
+          ABIS: ${{ inputs.abis }}
+        run: |
+          rm -rf .ci/tools && mkdir -p .ci/tools/.github
+          cp -r scripts ship.toml .ci/tools/
+          cp -r .github/actions .ci/tools/.github/
+          publish=(); [ "$PUBLISH" = true ] && publish=(--publish)
+          [[ "$ABIS" =~ ^[a-z0-9_,-]*$ ]] || { echo "::error::abis must look like arm64-v8a,x86_64"; exit 1; }
+          python3 -B .ci/tools/scripts/ship.py resolve --source "$SOURCE" --version "$VERSION" "${publish[@]}"
+
+      - name: May this be released?
+        if: inputs.publish
+        env:
+          VERSION: ${{ steps.what.outputs.version }}
+        run: python3 -B .ci/tools/scripts/previews.py releasable "$VERSION"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.what.outputs.commit }}
+          clean: false
+          persist-credentials: false
+
+      - uses: ./.ci/tools/.github/actions/setup
+        with:
+          java: 17
+          sdk: platforms;android-37.0 build-tools;36.0.0
+
+      - name: Build
+        id: build
+        env:
+          NAME: ${{ steps.what.outputs.name }}
+          VERSION: ${{ steps.what.outputs.version }}
+          CODE: ${{ steps.what.outputs.code }}
+          PREVIEW: ${{ steps.what.outputs.preview }}
+          ABIS: ${{ inputs.abis }}
+          BUNDLE: ${{ inputs.bundle || false }}
+        run: .ci/tools/scripts/build-release.sh
+
+      - name: Hand it to the job that signs
+        run: python3 -B .ci/tools/scripts/artifacts.py put unsigned out/unsigned --hours 6 --quiet
+
+      # What turns a crash report of this build back into names.
+      - name: Keep the mapping
+        env:
+          NAME: ${{ steps.what.outputs.name }}
+          HOURS: ${{ inputs.publish && 2160 || 72 }}
+        run: python3 -B .ci/tools/scripts/artifacts.py put "mapping-$NAME" out/mapping.txt --hours "$HOURS" --optional --quiet
+
+      # The last step before the action that mounted the disk saves it.
+      - name: Let go of the disk
+        if: ${{ always() && steps.disk.outcome == 'success' }}
+        run: |
+          pkill java || true # The daemons of Gradle and Kotlin.
+          timeout 20 sh -c 'while pgrep java; do sleep 0.2; done' >/dev/null || true
+          cd /
+          sudo umount -l "$GITHUB_WORKSPACE"
+
+  # Apart from the build, so that no code of the app or its build ever runs beside the signing key.
+  sign:
+    name: ${{ inputs.publish && 'Sign and publish' || 'Sign' }}
+    needs: build
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      NAME: ${{ needs.build.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch what was built
+        run: python3 -B scripts/artifacts.py get unsigned --to out/unsigned
+
+      - name: Sign and check
+        env:
+          PREVIEW: ${{ needs.build.outputs.preview }}
+          PACKAGE: ${{ needs.build.outputs.package }}
+          VERSION: ${{ needs.build.outputs.version }}
+          CODE: ${{ needs.build.outputs.code }}
+          ANDROID_KEYSTORE_BASE64: ${{ inputs.publish && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ inputs.publish && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ inputs.publish && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ inputs.publish && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          export PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          preview=(); [ "$PREVIEW" = true ] && preview=(--preview)
+          python3 -B scripts/ship.py sign out/unsigned --out out/signed "${preview[@]}" \
+            --package "$PACKAGE" --version "$VERSION" --code "$CODE"
+
+      - name: Keep and link it
+        continue-on-error: ${{ inputs.publish || false }} # A release carries its own files.
+        env:
+          HOURS: ${{ inputs.publish && 336 || 24 }}
+        run: python3 -B scripts/artifacts.py put "release-$NAME" out/signed/*.apk out/signed/*.aab out/signed/SHA256SUMS --hours "$HOURS"
+
+      - name: Publish
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          CODE: ${{ needs.build.outputs.code }}
+          NOTES: ${{ inputs.notes }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          draft=(); [ "$DRAFT" = true ] && draft=(--draft)
+          python3 -B scripts/ship.py publish out/signed --tag "$TAG" --commit "$COMMIT" --code "$CODE" \
+            --notes "$NOTES" "${draft[@]}"
