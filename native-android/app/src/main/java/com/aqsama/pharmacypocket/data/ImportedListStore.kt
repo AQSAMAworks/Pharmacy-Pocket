@@ -30,18 +30,43 @@ class ImportedListStore(private val context: Context) {
                 buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
             }
             if ("kind" !in columns) execSQL("ALTER TABLE lists ADD COLUMN kind TEXT NOT NULL DEFAULT 'IMPORTED'")
+            if ("created_at" !in columns) execSQL("ALTER TABLE lists ADD COLUMN created_at INTEGER")
+            if ("deleted_at" !in columns) execSQL("ALTER TABLE lists ADD COLUMN deleted_at INTEGER")
             if ("ready" !in columns) execSQL("ALTER TABLE lists ADD COLUMN ready INTEGER NOT NULL DEFAULT 1")
             if ("selection" !in columns) execSQL("ALTER TABLE lists ADD COLUMN selection TEXT NOT NULL DEFAULT ''")
             if ("expected_rows" !in columns) execSQL("ALTER TABLE lists ADD COLUMN expected_rows INTEGER NOT NULL DEFAULT 0")
         }
     }
 
-    suspend fun lists(): List<ImportedList> = withContext(Dispatchers.IO) {
+    suspend fun lists(): List<ImportedList> = load(deleted = false)
+
+    /** Removed lists wait here for [KEEP_DELETED_DAYS] days. */
+    suspend fun deletedLists(): List<ImportedList> = load(deleted = true)
+
+    suspend fun setDeleted(id: String, deleted: Boolean) = withContext(Dispatchers.IO) {
+        mutex.withLock { open().use { db ->
+            check(db.update("lists", ContentValues().apply { if (deleted) put("deleted_at", System.currentTimeMillis()) else putNull("deleted_at") }, "id = ? AND ready = 1", arrayOf(id)) == 1) {
+                "This list is no longer available."
+            }
+        } }
+    }
+
+    private fun purge(db: SQLiteDatabase, id: String) {
+        require(Regex("[a-f0-9-]{36}").matches(id)) { "Invalid list ID." }
+        sourceFile(id).delete()
+        context.deleteDatabase(File(context.filesDir, "SQLite/imported-$id.db").absolutePath)
+        context.deleteSharedPreferences("pharmacy-pocket-list-$id")
+        db.delete("lists", "id = ?", arrayOf(id))
+    }
+
+    private suspend fun load(deleted: Boolean): List<ImportedList> = withContext(Dispatchers.IO) {
         mutex.withLock {
             open().use { db ->
                 reconcilePending(db)
-                db.rawQuery("SELECT id, name, source, mappings, kind FROM lists WHERE ready = 1 ORDER BY rowid", null).use { cursor ->
-                    buildList { while (cursor.moveToNext()) add(ImportedList(cursor.getString(0), cursor.getString(1), cursor.getString(2), mappingsFromJson(JSONArray(cursor.getString(3))), cursor.getString(4) == "IMPORTED")) }
+                db.rawQuery("SELECT id FROM lists WHERE deleted_at < ?", arrayOf((System.currentTimeMillis() - KEEP_DELETED_DAYS * 86_400_000L).toString()))
+                    .use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }.forEach { purge(db, it) }
+                db.rawQuery("SELECT id, name, source, mappings, kind, created_at FROM lists WHERE ready = 1 AND deleted_at IS ${if (deleted) "NOT " else ""}NULL ORDER BY rowid", null).use { cursor ->
+                    buildList { while (cursor.moveToNext()) add(ImportedList(cursor.getString(0), cursor.getString(1), cursor.getString(2), mappingsFromJson(JSONArray(cursor.getString(3))), cursor.getString(4) == "IMPORTED", if (cursor.isNull(5)) null else cursor.getLong(5))) }
                 }
             }
         }
@@ -55,7 +80,7 @@ class ImportedListStore(private val context: Context) {
         pending.forEach { (id, expected) ->
             require(Regex("[a-f0-9-]{36}").matches(id)) { "Invalid imported-list ID." }
             val database = MedicineDatabase(context, id)
-            val complete = try { expected > 0 && database.activeCount() == expected } finally { database.close() }
+            val complete = try { expected > 0 && database.summary().count == expected } finally { database.close() }
             if (complete) {
                 db.execSQL("UPDATE lists SET ready = 1 WHERE id = ?", arrayOf(id))
             } else {
@@ -75,12 +100,13 @@ class ImportedListStore(private val context: Context) {
         require(prepared.medicines.map { it.id }.distinct().size == prepared.medicines.size) { "The spreadsheet contains duplicate record IDs." }
         mutex.withLock {
             val id = UUID.randomUUID().toString()
-            val item = ImportedList(id, name.trim(), source.take(300), mappings)
+            val item = ImportedList(id, name.trim(), source.take(300), mappings, createdAt = System.currentTimeMillis())
             val repository = PharmacyRepository(context, id)
             try {
                 open().use { db ->
                     check(db.insertOrThrow("lists", null, ContentValues().apply {
                         put("id", id); put("name", item.name); put("source", item.source); put("mappings", mappingsToJson(mappings).toString())
+                        put("created_at", item.createdAt)
                         put("ready", 0); put("expected_rows", prepared.medicines.size)
                         put("selection", sourceData?.let(::selectionJson) ?: "")
                     }) != -1L)
@@ -103,11 +129,13 @@ class ImportedListStore(private val context: Context) {
     suspend fun createManual(name: String, restoredId: String? = null, imported: Boolean = false): ImportedList = withContext(Dispatchers.IO) {
         require(name.trim().length in 1..100) { "Use a list name of 1–100 characters." }
         mutex.withLock {
-            val item = ImportedList(restoredId ?: UUID.randomUUID().toString(), name.trim(), if (imported) "JSON backup" else "", emptyList(), imported = imported)
+            val item = ImportedList(restoredId ?: UUID.randomUUID().toString(), name.trim(), if (imported) "JSON backup" else "", emptyList(), imported = imported, createdAt = System.currentTimeMillis())
             require(Regex("[a-f0-9-]{36}").matches(item.id)) { "Invalid list ID." }
             open().use { db ->
+                // Restoring a backup of a list that was removed here starts it over from the backup.
+                if (db.rawQuery("SELECT 1 FROM lists WHERE id = ? AND deleted_at IS NOT NULL", arrayOf(item.id)).use { it.moveToFirst() }) purge(db, item.id)
                 db.insertOrThrow("lists", null, ContentValues().apply {
-                    put("id", item.id); put("name", item.name); put("source", item.source); put("mappings", "[]")
+                    put("id", item.id); put("name", item.name); put("source", item.source); put("mappings", "[]"); put("created_at", item.createdAt)
                     put("kind", if (imported) "IMPORTED" else "MANUAL"); put("ready", 1)
                 })
             }

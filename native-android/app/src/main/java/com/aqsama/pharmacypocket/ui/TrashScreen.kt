@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -283,7 +282,7 @@ fun TrashScreen(
     }
 
     pendingDelete?.let { trashed ->
-        AlertDialog(
+        PocketDialog(
             onDismissRequest = { if (!busy) pendingDelete = null },
             title = { Text("Permanently delete “${trashed.medicine.name}”?") },
             text = { Text("This cannot be undone.") },
@@ -312,7 +311,7 @@ fun TrashScreen(
     }
 
     if (confirmEmpty) {
-        AlertDialog(
+        PocketDialog(
             onDismissRequest = { if (!busy) confirmEmpty = false },
             title = { Text("Permanently delete all ${trashItems?.size ?: 0} medicines in Trash?") },
             text = { Text("This cannot be undone.") },
@@ -341,7 +340,7 @@ fun TrashScreen(
     }
 
     if (confirmRestoreAll) {
-        AlertDialog(
+        PocketDialog(
             onDismissRequest = { if (!busy) confirmRestoreAll = false },
             title = { Text("Restore all ${trashItems?.size ?: 0} medicines?") },
             text = { Text("All items in Trash will become active again.") },

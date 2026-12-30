@@ -6,7 +6,9 @@ private val sourceProvenanceKeys = setOf("source-name", "source-currency", "sour
 
 /** The pharmacist's identity, placement, and prices survive an enrichment merge. */
 fun mergeMedicationDetails(target: Medicine, source: Medicine, sourceCurrency: String): Medicine {
-    val sourceFields = sourceDetailFields(source, sourceCurrency)
+    // What the destination already knows about its own packs is not the source's to replace.
+    val known = target.importedFields.filter { it.key in ownFactKeys && it.value.isNotBlank() }.mapTo(mutableSetOf()) { it.key }
+    val sourceFields = sourceDetailFields(source, sourceCurrency).filterNot { it.key in known }
     val incomingKeys = sourceFields.mapTo(mutableSetOf()) { it.key }
     // Replace provenance as a group: an absent source discount must clear the old one.
     val fields = target.importedFields.filterNot { it.key in sourceProvenanceKeys || it.key in incomingKeys } + sourceFields.map { field ->
@@ -26,5 +28,5 @@ fun sourceDetailFields(item: Medicine, currency: String): List<ImportedField> {
         ImportedField("source-currency", "Source price currency", currency, ImportField.CUSTOM, false),
         ImportedField("source-price", "Source pharmacy price", item.official?.toString().orEmpty(), ImportField.CUSTOM, false),
     ) + if (item.discounted != null) listOf(ImportedField("source-alternative-price", "Source alternative price", item.discounted.toString(), ImportField.CUSTOM, false)) else emptyList()
-    return (provenance + item.importedFields.map { it.copy(onCard = it.field == ImportField.WHOLESALE_PRICE) }).distinctBy { it.key }
+    return (provenance + item.importedFields.map { it.copy(onCard = it.field == ImportField.WHOLESALE_PRICE || it.onCard && it.field in factFields) }).distinctBy { it.key }
 }

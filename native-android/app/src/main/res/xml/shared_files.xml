@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only what the person shares: original invoice photos, and lists written for one share. -->
+<paths>
+    <files-path name="purchases" path="purchases/" />
+    <cache-path name="shared" path="shared/" />
+</paths>

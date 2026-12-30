@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -128,15 +128,8 @@ fun SettingsScreen(
                     Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AppIcon(AppSymbol.FIELDS)
-                            Column {
-                                Text("${snapshot.items.size} medicines", style = MaterialTheme.typography.titleMedium)
-                                Text(listName ?: "My medications", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
+                    // Categories, currency and Trash below belong to one list, so it is named; the rest is shared.
+                    Text("For ${listName ?: "My medications"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                     SectionLabel("READING")
                     SettingsCard {
@@ -222,7 +215,7 @@ fun SettingsScreen(
 
                     SectionLabel("CATEGORIES")
                     SettingsAction(
-                        symbol = "◈",
+                        symbol = AppSymbol.CATEGORY,
                         title = "Manage categories",
                         description = "${(snapshot.categories.size - 1).coerceAtLeast(0)} categories",
                         onClick = {
@@ -235,7 +228,7 @@ fun SettingsScreen(
                     SettingsCard {
                         Column {
                             SettingsActionRow(
-                                symbol = "⇧",
+                                symbol = AppSymbol.COPY,
                                 title = if (onBackups == null) "Export JSON" else "Import & export",
                                 description = if (onBackups == null) "Save a backup" else "Choose lists and medicines",
                                 onClick = {
@@ -248,7 +241,7 @@ fun SettingsScreen(
                             }
                             if (onBackups == null) {
                             SettingsActionRow(
-                                symbol = "⇩",
+                                symbol = AppSymbol.PASTE,
                                 title = "Import JSON",
                                 description = "Restore a backup",
                                 onClick = {
@@ -261,7 +254,7 @@ fun SettingsScreen(
                             }
                             }
                             SettingsActionRow(
-                                symbol = "♲",
+                                symbol = AppSymbol.TRASH,
                                 title = "Trash",
                                 description = "${snapshot.trashCount} ${if (snapshot.trashCount == 1) "medicine" else "medicines"}",
                                 onClick = {
@@ -279,7 +272,7 @@ fun SettingsScreen(
     }
 
     pendingImport?.let { data ->
-        AlertDialog(
+        PocketDialog(
             onDismissRequest = { pendingImport = null },
             title = { Text("Import Pharmacy Pocket JSON") },
             text = {
@@ -308,7 +301,7 @@ fun SettingsScreen(
     }
 
     error?.let { message ->
-        AlertDialog(
+        PocketDialog(
             onDismissRequest = { error = null },
             title = { Text("Data operation failed") },
             text = { Text(message) },
@@ -363,7 +356,7 @@ private fun SettingsCard(content: @Composable () -> Unit) {
 
 @Composable
 private fun SettingsAction(
-    symbol: String,
+    symbol: AppSymbol,
     title: String,
     description: String,
     onClick: () -> Unit,
@@ -375,7 +368,7 @@ private fun SettingsAction(
 
 @Composable
 private fun SettingsActionRow(
-    symbol: String,
+    symbol: AppSymbol,
     title: String,
     description: String,
     onClick: () -> Unit,
@@ -394,15 +387,13 @@ private fun SettingsActionRow(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.secondaryContainer,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text(symbol, color = MaterialTheme.colorScheme.onSecondaryContainer, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
-            }
+            Box(contentAlignment = Alignment.Center) { AppIcon(symbol, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
         }
         Column(Modifier.weight(1f)) {
             Text(title, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
             Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp)
         }
-        Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 26.sp)
+        AppIcon(AppSymbol.NEXT, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -555,7 +546,7 @@ fun CategoryManagerScreen(
                                         fontWeight = FontWeight.ExtraBold,
                                     )
                                 }
-                                Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 25.sp)
+                                AppIcon(AppSymbol.NEXT, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Surface(modifier = Modifier.size(10.dp), shape = RoundedCornerShape(50), color = colorFromHex(category.color)) {}
@@ -575,7 +566,7 @@ fun CategoryManagerScreen(
         var localArabic by remember(current.id, current.arabic) { mutableStateOf(current.arabic) }
         var localColor by remember(current.id, current.color) { mutableStateOf(current.color) }
 
-        AlertDialog(
+        PocketDialog(
             onDismissRequest = { draft = null },
             title = {
                 Text(if (snapshot.categories.any { it.id == current.id }) "Edit category" else "New category")
@@ -680,7 +671,7 @@ fun CategoryManagerScreen(
     }
 
     validationError?.let { message ->
-        AlertDialog(
+        PocketDialog(
             onDismissRequest = { validationError = null },
             title = { Text("Check the category") },
             text = { Text(message) },

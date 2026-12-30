@@ -1,5 +1,12 @@
 package com.aqsama.pharmacypocket.ui
 
+import androidx.compose.material3.Typography
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -35,11 +42,25 @@ private val LightPharmacyColors = lightColorScheme(
     surface = Color.White,
     onSurface = Color(0xFF173C30),
     surfaceVariant = Color(0xFFE7EFEA),
-    onSurfaceVariant = Color(0xFF60766D),
-    outline = Color(0xFFCBD9D2),
+    onSurfaceVariant = Color(0xFF52675D),
+    outline = Color(0xFF7F9389),
     outlineVariant = Color(0xFFE0E8E4),
     error = Color(0xFF9B3F2C),
     onError = Color.White,
+    errorContainer = Color(0xFFF9E2DB),
+    onErrorContainer = Color(0xFF6E2415),
+    // Every container role is named: an unset one falls back to Material's lavender.
+    surfaceTint = Color(0xFF103E3B),
+    surfaceBright = Color.White,
+    surfaceDim = Color(0xFFDDE5E1),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF4F7F6),
+    surfaceContainer = Color(0xFFECF2EF),
+    surfaceContainerHigh = Color(0xFFE5EDE9),
+    surfaceContainerHighest = Color(0xFFDDE7E2),
+    inverseSurface = Color(0xFF1C3A31),
+    inverseOnSurface = Color(0xFFECF4F0),
+    inversePrimary = Color(0xFF9FE0C2),
 )
 
 private val DarkPharmacyColors = darkColorScheme(
@@ -57,7 +78,7 @@ private val DarkPharmacyColors = darkColorScheme(
     onTertiaryContainer = Color(0xFFC9EAD9),
     background = Color(0xFF0E1512),
     onBackground = Color(0xFFE1EAE5),
-    surface = Color(0xFF151D1A),
+    surface = Color(0xFF18211D),
     onSurface = Color(0xFFE1EAE5),
     surfaceVariant = Color(0xFF22302A),
     onSurfaceVariant = Color(0xFFB7C8BF),
@@ -65,7 +86,26 @@ private val DarkPharmacyColors = darkColorScheme(
     outlineVariant = Color(0xFF33443D),
     error = Color(0xFFFFB4A5),
     onError = Color(0xFF690005),
+    errorContainer = Color(0xFF5A2418),
+    onErrorContainer = Color(0xFFFFDAD2),
+    surfaceTint = Color(0xFF8ED7B5),
+    surfaceBright = Color(0xFF2F3C35),
+    surfaceDim = Color(0xFF0E1512),
+    surfaceContainerLowest = Color(0xFF0A100E),
+    surfaceContainerLow = Color(0xFF111916),
+    surfaceContainer = Color(0xFF1B2521),
+    surfaceContainerHigh = Color(0xFF24302A),
+    surfaceContainerHighest = Color(0xFF2E3B35),
+    inverseSurface = Color(0xFFE1EAE5),
+    inverseOnSurface = Color(0xFF1C2A24),
+    inversePrimary = Color(0xFF175D3F),
 )
+
+/** Amber: something to look at soon. What can't wait is the error colour, and nothing else is amber. */
+internal val cautionColor: Color
+    @Composable get() = if (LocalPharmacyDarkTheme.current) Color(0xFFE9BE72) else Color(0xFF8F5A0B)
+internal val cautionContainer: Color
+    @Composable get() = if (LocalPharmacyDarkTheme.current) Color(0xFF3B2E17) else Color(0xFFFBF0DA)
 
 internal val LocalPharmacyDarkTheme = staticCompositionLocalOf { false }
 
@@ -100,9 +140,21 @@ fun PharmacyPocketTheme(
     }
 
     CompositionLocalProvider(LocalPharmacyDarkTheme provides darkTheme) {
+        val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
         MaterialTheme(
             colorScheme = if (darkTheme) DarkPharmacyColors else LightPharmacyColors,
+            typography = remember(rightToLeft) { if (rightToLeft) Typography().mirrored() else Typography() },
             content = content,
         )
     }
+}
+
+/**
+ * The app's own words are English on every phone. On one set to Arabic the layout mirrors, and without this
+ * "23 medicines" would read "medicines 23": each text keeps its own direction and lines up with the right edge.
+ */
+private fun Typography.mirrored(): Typography {
+    fun TextStyle.own() = copy(textDirection = TextDirection.Content, textAlign = TextAlign.Right)
+    return Typography(displayLarge.own(), displayMedium.own(), displaySmall.own(), headlineLarge.own(), headlineMedium.own(), headlineSmall.own(), titleLarge.own(), titleMedium.own(), titleSmall.own(),
+        bodyLarge.own(), bodyMedium.own(), bodySmall.own(), labelLarge.own(), labelMedium.own(), labelSmall.own())
 }

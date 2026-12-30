@@ -240,7 +240,7 @@ internal fun CustomFieldsDesigner(fields: List<ImportedField>, previewName: Stri
         var placement by remember(initial.key) { mutableStateOf(initial.placement) }
         var customColor by remember(initial.key) { mutableStateOf(false) }
         val validColor = color.isBlank() || Regex("^#[0-9a-fA-F]{6}$").matches(color)
-        AlertDialog(onDismissRequest = { editing = null }, title = { Text(if (fields.any { it.key == initial.key }) "Edit field" else "Add field") }, text = {
+        PocketDialog(onDismissRequest = { editing = null }, title = { Text(if (fields.any { it.key == initial.key }) "Edit field" else "Add field") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(label, { label = it.take(200) }, label = { Text("Label") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(value, { value = it.take(SpreadsheetLimits.maxCellLength) }, label = { Text("Value") }, modifier = Modifier.fillMaxWidth(), maxLines = 4)
@@ -250,9 +250,10 @@ internal fun CustomFieldsDesigner(fields: List<ImportedField>, previewName: Stri
                         val selected = color.equals(hex, true)
                         Surface(onClick = { color = hex; Haptics.selection(view) }, modifier = Modifier.size(44.dp).semantics { contentDescription = if (hex.isEmpty()) "Automatic color" else "Color $hex" },
                             shape = androidx.compose.foundation.shape.CircleShape, color = if (hex.isEmpty()) MaterialTheme.colorScheme.surfaceContainerHigh else colorFromHex(hex),
-                            border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null) {
+                            border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else if (hex.isEmpty()) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (selected) AppIcon(AppSymbol.CHECK, tint = if (hex.isEmpty()) MaterialTheme.colorScheme.onSurface else androidx.compose.ui.graphics.Color.White)
+                                else if (hex.isEmpty()) Text("Auto", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }

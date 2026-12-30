@@ -43,7 +43,12 @@ internal class ListBackupModel : ViewModel() {
     var error by mutableStateOf<String?>(null)
     var message by mutableStateOf<String?>(null)
     var importVersion by mutableIntStateOf(0)
-    fun releaseContents() { entries = emptyList(); pendingExport = null; medicineIds = emptyMap(); importIds = emptyMap() }
+    /** A backup with purchases is a ZIP, because it carries the invoice photos. */
+    var withPurchases by mutableStateOf(true)
+    var archive by mutableStateOf<PurchaseArchive?>(null)
+    fun closeArchive() { archive?.discard(); archive = null }
+    override fun onCleared() = closeArchive()
+    fun releaseContents() { closeArchive(); entries = emptyList(); pendingExport = null; medicineIds = emptyMap(); importIds = emptyMap() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,7 +57,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
     loadSnapshot: suspend (String) -> AppSnapshot,
     exportList: suspend (String, BackupSelection) -> String,
     onImport: suspend (List<ListBackup>, String?, ImportMode) -> Unit,
-    modelKey: String = "list-backups", onDataChanged: suspend () -> Unit = {}) {
+    modelKey: String = "list-backups", onDataChanged: suspend () -> Unit = {}, purchaseLists: List<PurchaseList> = emptyList(), purchaseStore: PurchaseStore? = null) {
     val model: ListBackupModel = viewModel(key = modelKey)
     if (!model.initialized) { model.selectedKeys = setOf(initialKey); model.initialized = true }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -84,6 +89,20 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
         error = throwable.message ?: "Data operation failed."
     }
     BackHandler(enabled = working) { }
+    val exportsPurchases = purchaseStore != null && purchaseLists.isNotEmpty() && model.withPurchases
+    val importsPurchases = purchaseStore != null && model.archive?.lists?.isNotEmpty() == true && model.withPurchases
+    val saveArchive = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val json = model.pendingExport; val store = purchaseStore; val photos = model.photos
+        model.pendingExport = null; model.exportPickerLaunched = false
+        if (uri != null && json != null && store != null) scope.launch {
+            working = true
+            try {
+                withContext(Dispatchers.IO) { requireNotNull(context.contentResolver.openOutputStream(uri, "wt")) { "This place can't be written to." } }.let { store.writeArchive(it, json.ifEmpty { null }, photos) }
+                message = "Backup saved"
+            } catch (e: Exception) { fail(e) }
+            finally { working = false }
+        }
+    }
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val json = model.pendingExport
         model.pendingExport = null; model.exportPickerLaunched = false
@@ -97,7 +116,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
     LaunchedEffect(model.pendingExport) {
         if (model.pendingExport != null && !model.exportPickerLaunched) {
             model.exportPickerLaunched = true
-            try { saveFile.launch("pharmacy-pocket-${LocalDate.now()}.json") }
+            try { if (exportsPurchases) saveArchive.launch("pharmacy-pocket-${LocalDate.now()}.zip") else saveFile.launch("pharmacy-pocket-${LocalDate.now()}.json") }
             catch (error: Exception) { model.exportPickerLaunched = false; model.pendingExport = null; fail(error) }
         }
     }
@@ -105,7 +124,13 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
         if (uri != null) scope.launch {
             working = true
             try {
-                val entries = withContext(Dispatchers.IO) { LibraryBackupCodec.parse(readText(context, uri)) }
+                model.closeArchive()
+                fun open() = requireNotNull(context.contentResolver.openInputStream(uri)) { "This file could not be opened." }
+                val zipped = withContext(Dispatchers.IO) { open().use { it.read() == 'P'.code && it.read() == 'K'.code } }
+                val archive = if (zipped) requireNotNull(purchaseStore).openArchive(withContext(Dispatchers.IO) { open() }) else null
+                val entries = try { withContext(Dispatchers.IO) { if (archive == null) LibraryBackupCodec.parse(readText(context, uri)) else archive.libraryJson?.let(LibraryBackupCodec::parse).orEmpty() } }
+                catch (failure: Throwable) { archive?.discard(); throw failure }
+                model.archive = archive; model.withPurchases = true
                 model.entries = entries; model.importKeys = entries.mapTo(hashSetOf()) { it.list.key }
                 model.importIds = emptyMap(); model.destination = null; model.mode = ImportMode.MERGE
             } catch (e: Exception) { fail(e) }
@@ -116,7 +141,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
         Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 4.dp) {
             Column(Modifier.navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Button(enabled = !working && if (model.tab == 0) model.selectedKeys.isNotEmpty() else importSelection.isNotEmpty() &&
+                Button(enabled = !working && if (model.tab == 0) model.selectedKeys.isNotEmpty() || exportsPurchases else (importSelection.isNotEmpty() || importsPurchases) &&
                     importSelection.all { it.backup.medicines.isNotEmpty() || model.importIds[it.list.key] == null },
                     onClick = {
                         if (model.tab == 1) confirmImport = true
@@ -126,7 +151,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
                                 val selected = lists.filter { it.key in model.selectedKeys }
                                 val selection = BackupSelection(photos = model.photos, categories = model.categories)
                                 val output = selected.map { list -> list to exportList(list.key, selection.copy(medicineIds = model.medicineIds[list.key])) }
-                                model.pendingExport = withContext(Dispatchers.Default) { LibraryBackupCodec.encode(output) }
+                                model.pendingExport = if (output.isEmpty()) "" else withContext(Dispatchers.Default) { LibraryBackupCodec.encode(output) }
                             } catch (e: Exception) { fail(e) }
                             finally { working = false }
                         }
@@ -152,7 +177,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Choose lists", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        TextButton(enabled = !working, onClick = { model.selectedKeys = lists.mapTo(hashSetOf()) { it.key }; model.medicineIds = emptyMap(); model.photos = true; model.categories = true }) { Text("Full library") }
+                        TextButton(enabled = !working, onClick = { model.selectedKeys = lists.mapTo(hashSetOf()) { it.key }; model.medicineIds = emptyMap(); model.photos = true; model.categories = true; model.withPurchases = true }) { Text("Full library") }
                     }
                 }
                 items(lists, key = { it.key }) { list ->
@@ -166,10 +191,12 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
                             }
                         })
                 }
+                if (purchaseLists.isNotEmpty()) item { PurchaseBackupRow(purchaseLists, model.withPurchases, !working) { model.withPurchases = it } }
             } else {
-                item { ActionRow(AppSymbol.FIELDS, "Open JSON backup", if (model.entries.isEmpty()) "Single list or full library" else "${model.entries.size} lists in file", !working) {
-                    openFile.launch(arrayOf("application/json", "text/json", "text/plain", "application/octet-stream"))
+                item { ActionRow(AppSymbol.FIELDS, "Open a backup", if (model.entries.isEmpty()) "A JSON or ZIP file saved from this app" else "${model.entries.size} lists in file", !working) {
+                    openFile.launch(arrayOf("application/json", "application/zip", "text/json", "text/plain", "application/octet-stream"))
                 } }
+                model.archive?.lists?.takeIf { it.isNotEmpty() }?.let { found -> item { PurchaseBackupRow(found, model.withPurchases, !working) { model.withPurchases = it } } }
                 if (model.entries.isNotEmpty()) {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -227,14 +254,15 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
             item { Spacer(Modifier.navigationBarsPadding()) }
         }
     }
-    if (namingNewList) AlertDialog(onDismissRequest = { namingNewList = false }, title = { Text("New destination list") },
+    if (namingNewList) PocketDialog(onDismissRequest = { namingNewList = false }, title = { Text("New destination list") },
         text = { OutlinedTextField(newListName, { newListName = it.take(100) }, label = { Text("List name") }, singleLine = true) },
         dismissButton = { TextButton(onClick = { namingNewList = false }) { Text("Cancel") } },
         confirmButton = { TextButton(enabled = newListName.isNotBlank(), onClick = { model.destination = "new:${newListName.trim()}"; namingNewList = false }) { Text("Use list") } })
-    if (confirmImport) AlertDialog(onDismissRequest = { confirmImport = false }, title = { Text("${if (model.mode == ImportMode.MERGE) "Merge" else "Replace"} selected contents?") },
+    if (confirmImport) PocketDialog(onDismissRequest = { confirmImport = false }, title = { Text("${if (model.mode == ImportMode.MERGE) "Merge" else "Replace"} selected contents?") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${importSelection.sumOf { it.backup.medicines.size }} medicines · ${importSelection.size} lists")
-            Text("To: ${model.destination?.let { key -> if (key.startsWith("new:")) "New: ${key.removePrefix("new:")}" else lists.first { it.key == key }.name } ?: "matching or new separate lists"}")
+            if (importsPurchases) Text("${model.archive?.lists?.size} purchase lists. One you already have goes back to what the backup holds.")
+            if (importSelection.isNotEmpty()) Text("${importSelection.sumOf { it.backup.medicines.size }} medicines · ${importSelection.size} lists")
+            if (importSelection.isNotEmpty()) Text("To: ${model.destination?.let { key -> if (key.startsWith("new:")) "New: ${key.removePrefix("new:")}" else lists.first { it.key == key }.name } ?: "matching or new separate lists"}")
             if (model.mode == ImportMode.REPLACE) Text("Active medicines absent from this selection will move to Trash.", color = MaterialTheme.colorScheme.error)
         } }, dismissButton = { TextButton(onClick = { confirmImport = false }) { Text("Cancel") } },
         confirmButton = { TextButton(onClick = {
@@ -242,18 +270,34 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
             val selected = importSelection; val destination = model.destination; val mode = model.mode
             scope.launch {
                 working = true
-                try { onImport(selected, destination, mode); model.entries = emptyList(); model.importVersion++; message = "Import complete" }
+                try {
+                    if (selected.isNotEmpty()) onImport(selected, destination, mode)
+                    if (importsPurchases) model.archive?.let { requireNotNull(purchaseStore).restoreArchive(it) }
+                    model.closeArchive(); model.entries = emptyList(); model.importVersion++; message = "Import complete" }
                 catch (e: Exception) { fail(e) }
                 finally { working = false }
             }
         }) { Text("Import") } })
-    error?.let { text -> AlertDialog(onDismissRequest = { error = null }, title = { Text("Import & export") }, text = { androidx.compose.foundation.layout.Box(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { Text(text) } },
+    error?.let { text -> PocketDialog(onDismissRequest = { error = null }, title = { Text("Import & export") }, text = { androidx.compose.foundation.layout.Box(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { Text(text) } },
         confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } }) }
 }
 
 private fun Set<String>.toggle(key: String): Set<String> = if (key in this) this - key else this + key
 private fun Map<String, Set<String>>.withSelection(key: String, ids: Set<String>?): Map<String, Set<String>> =
     if (ids == null) this - key else this + (key to ids)
+
+@Composable
+private fun PurchaseBackupRow(lists: List<PurchaseList>, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow) {
+        Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked, null, enabled = enabled)
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Text("Purchase lists", style = MaterialTheme.typography.titleSmall)
+                Text("${lists.size} lists, ${lists.sumOf { it.photos.size }} invoice photos · in a ZIP file", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
 
 @Composable
 private fun BackupToggle(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {

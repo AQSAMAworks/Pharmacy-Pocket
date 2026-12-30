@@ -14,6 +14,7 @@ import com.aqsama.pharmacypocket.data.ImportedField
 @Composable
 internal fun ImportedFields(fields: List<ImportedField>, compact: Boolean, large: Boolean = false) {
     val visible = fields.filter { it.value.isNotBlank() && (!compact || it.onCard) }
+    if (visible.isEmpty()) return
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val availableWidth = maxWidth
         val twoColumns = availableWidth >= 320.dp && !large

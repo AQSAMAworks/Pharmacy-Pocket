@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import com.aqsama.pharmacypocket.data.*
 
@@ -146,10 +147,11 @@ internal fun MoveToMainSheet(item: Medicine, main: AppSnapshot, lists: List<Impo
                                                 AppIcon(AppSymbol.CHECK); Text("Name & prices kept", style = MaterialTheme.typography.labelLarge)
                                             }
                                             Text(medicine.name, style = MaterialTheme.typography.titleMedium)
-                                            Text("${formatPrice(medicine.official)} ${destinationSnapshot.currency}", style = MaterialTheme.typography.titleMedium)
-                                            medicine.discounted?.let { Text("${formatPrice(it)} ${destinationSnapshot.currency} · discounted", style = MaterialTheme.typography.bodyMedium) }
+                                            Text("${formatPrice(medicine.official)} ${destinationSnapshot.currency}", style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Ltr))
+                                            medicine.discounted?.let { Text("If asked ${formatPrice(it)} ${destinationSnapshot.currency}", style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr)) }
                                             HorizontalDivider()
-                                            Text("Other details updated", style = MaterialTheme.typography.labelLarge)
+                                            Text("Replaced from the source", style = MaterialTheme.typography.labelLarge)
+                                            Text("Note, description and any photo. Its codes and fields are added.", style = MaterialTheme.typography.bodyMedium)
                                             item.importedFields.firstOrNull { it.field == ImportField.SCIENTIFIC }?.value?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                         }
                                     }
@@ -158,7 +160,11 @@ internal fun MoveToMainSheet(item: Medicine, main: AppSnapshot, lists: List<Impo
                             item {
                                 Row(Modifier.fillMaxWidth().toggleable(removeAfterMerge, enabled = !busy, role = Role.Switch, onValueChange = { removeAfterMerge = it }).padding(8.dp),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    AppIcon(AppSymbol.TRASH); Text("Move source to Trash", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                    AppIcon(AppSymbol.TRASH)
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Move source to Trash", style = MaterialTheme.typography.bodyMedium)
+                                        Text("Its packs in stock join the ones already here", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                     Switch(checked = removeAfterMerge, onCheckedChange = null, enabled = !busy)
                                 }
                             }

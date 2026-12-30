@@ -14,6 +14,11 @@ object Haptics {
         view.performHapticFeedback(type)
     }
 
+    /** A hold became something: a card opened, an item lifted. */
+    fun hold(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
+
     fun action(view: View) {
         view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }

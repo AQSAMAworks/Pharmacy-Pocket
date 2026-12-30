@@ -49,7 +49,7 @@ class ImportedFollowupLayoutTest {
             PharmacyPocketTheme(ThemePreference.LIGHT) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.7f), LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Box(Modifier.width(300.dp).verticalScroll(rememberScrollState())) {
-                        MedicineCard(item, PharmacyDefaults.categories[2], true, "IQD", true, true, {}, {}, {}, {}, { null }, 0)
+                        MedicineCard(item, PharmacyDefaults.categories[2], true, "IQD", true, true, {}, {}, {}, { null }, 0)
                     }
                 }
             }

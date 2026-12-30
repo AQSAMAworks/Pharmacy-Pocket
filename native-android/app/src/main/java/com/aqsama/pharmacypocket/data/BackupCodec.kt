@@ -93,6 +93,7 @@ object BackupCodec {
         put("discounted", item.discounted ?: JSONObject.NULL)
         put("revision", item.revision.coerceAtLeast(0))
         item.createdAt?.let { put("createdAt", it) }
+        if (item.priceLog.isNotEmpty()) put("priceLog", priceLogToJson(item.priceLog))
         put("codes", JSONArray().apply {
             item.codes.forEach { code ->
                 put(JSONObject().put("kind", code.kind.name).put("value", code.value).put("label", code.label))
@@ -423,6 +424,7 @@ object BackupCodec {
             codesSpecified = obj.has("codes"),
             imported = obj.optBoolean("imported", false),
             importedFields = parseImportedFields(obj),
+            priceLog = priceLogFromJson(obj.optJSONArray("priceLog")),
         )
     }
 
