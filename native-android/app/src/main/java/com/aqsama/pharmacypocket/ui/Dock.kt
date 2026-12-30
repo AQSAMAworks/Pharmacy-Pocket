@@ -61,8 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-internal enum class MainTab { MEDICINES, PURCHASES }
-
 internal class PeekChoice(val symbol: AppSymbol, val label: String, val detail: String? = null, val onChoose: () -> Unit)
 
 /**
@@ -103,30 +101,25 @@ internal class PeekState {
     fun close() { choices = emptyList(); highlighted = -1; following = false; rows.clear() }
 }
 
+/** What sits under the thumb: search, and the button that adds. */
 internal class DockModel(
-    val tab: MainTab,
-    val onTab: (MainTab) -> Unit,
-    val waiting: Int,
-    val medicineChoices: List<PeekChoice>,
-    val purchaseChoices: List<PeekChoice>,
     val addChoices: List<PeekChoice>,
     val addLabel: String,
     /** Null when the button only opens its choices. */
     val onAdd: (() -> Unit)?,
-    val onScan: () -> Unit,
+    /** Null where a package says nothing. */
+    val onScan: (() -> Unit)?,
     val searchHint: String,
-    /** Something in the side menu needs the pharmacist. */
-    val attention: Boolean = false,
 )
 
 private val DockItemHeight = 56.dp
 
-/** The frame both tabs share: the dock keeps its place while the screen above it changes. */
+/** The frame of a list: what is used most stays under the thumb while the list is read. */
 @Composable
 internal fun DockScaffold(
     dock: DockModel, query: String, onQuery: (String) -> Unit, searching: Boolean, onSearching: (Boolean) -> Unit,
     topBar: @Composable () -> Unit, above: (@Composable () -> Unit)? = null,
-    /** Takes the place of the tabs while several medicines are selected. */
+    /** Takes the place of the search while several medicines are selected. */
     actions: (@Composable RowScope.() -> Unit)? = null, content: @Composable (PaddingValues) -> Unit,
 ) {
     val peek = remember { PeekState() }
@@ -161,19 +154,17 @@ private fun DockBar(dock: DockModel, peek: PeekState, query: String, onQuery: (S
             if (searching) SearchField(query, onQuery, dock.searchHint, onClose = { onSearching(false) }, onScan = dock.onScan)
             else if (actions != null) Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
             else Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                DockTab(AppSymbol.PILL, "Medicines", dock.tab == MainTab.MEDICINES, 0, dock.medicineChoices, peek) { dock.onTab(MainTab.MEDICINES) }
-                DockTab(AppSymbol.RECEIPT, "Purchases", dock.tab == MainTab.PURCHASES, dock.waiting, dock.purchaseChoices, peek) { dock.onTab(MainTab.PURCHASES) }
-                Surface(onClick = { onSearching(true) }, modifier = Modifier.weight(1f).height(48.dp).semantics { contentDescription = dock.searchHint },
-                    shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                    BoxWithConstraints { val wide = maxWidth >= 100.dp
-                    Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (wide) Arrangement.spacedBy(8.dp) else Arrangement.Center) {
-                        AppIcon(AppSymbol.SEARCH, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier)
-                        if (wide) Text(query.ifBlank { "Search" }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = with(LocalDensity.current) { 15.sp * (1.1f / fontScale).coerceAtMost(1f) })
-                    } }
+                Surface(onClick = { onSearching(true) }, modifier = Modifier.weight(1f).height(52.dp).semantics { contentDescription = dock.searchHint },
+                    shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
+                    Row(Modifier.fillMaxSize().padding(start = 14.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AppIcon(AppSymbol.SEARCH, tint = MaterialTheme.colorScheme.onSurface)
+                        Text(query.ifBlank { if (LocalDensity.current.fontScale > 1.3f) "Search" else dock.searchHint }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface, fontSize = with(LocalDensity.current) { 16.sp * (1.15f / fontScale).coerceAtMost(1f) }, fontWeight = FontWeight.Medium)
+                        dock.onScan?.let { IconButton(onClick = it) { AppIcon(AppSymbol.CAMERA, "Scan a package", tint = MaterialTheme.colorScheme.onSurfaceVariant) } }
+                    }
                 }
                 var bounds by remember { mutableStateOf(Rect.Zero) }
                 val view = LocalView.current
-                Surface(modifier = Modifier.size(DockItemHeight, 48.dp).onGloballyPositioned { bounds = it.boundsInRoot() }
+                Surface(modifier = Modifier.size(DockItemHeight, 52.dp).onGloballyPositioned { bounds = it.boundsInRoot() }
                     .holdToPeek(peek, dock.addChoices, { bounds })
                     .clip(RoundedCornerShape(16.dp))
                     .clickable(role = Role.Button) { Haptics.action(view); dock.onAdd?.invoke() ?: peek.show(dock.addChoices, bounds, byFinger = false) }
@@ -187,28 +178,7 @@ private fun DockBar(dock: DockModel, peek: PeekState, query: String, onQuery: (S
 }
 
 @Composable
-private fun DockTab(symbol: AppSymbol, label: String, selected: Boolean, badge: Int, choices: List<PeekChoice>, peek: PeekState, onClick: () -> Unit) {
-    val view = LocalView.current
-    var bounds by remember { mutableStateOf(Rect.Zero) }
-    val color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-    val density = LocalDensity.current
-    // A dock has a fixed height. Its two words stop growing where they would no longer fit; the icon still says it.
-    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.1f))) { Box(Modifier.width(68.dp).height(DockItemHeight).onGloballyPositioned { bounds = it.boundsInRoot() }
-        .holdToPeek(peek, choices) { bounds }
-        .clip(RoundedCornerShape(18.dp))
-        .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-        .selectable(selected, role = Role.Tab) { if (!selected) Haptics.selection(view); onClick() },
-        contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            BadgedBox(badge = { if (badge > 0) Badge(Modifier.offset(x = (-2).dp, y = 5.dp), containerColor = cautionColor, contentColor = MaterialTheme.colorScheme.surface) { Text(badge.toString()) } }) { AppIcon(symbol, tint = color) }
-            Text(label, color = color, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, softWrap = false,
-                autoSize = TextAutoSize.StepBased(8.sp, 11.sp, 0.5.sp), modifier = Modifier.padding(horizontal = 4.dp))
-        }
-    } }
-}
-
-@Composable
-private fun SearchField(query: String, onQuery: (String) -> Unit, hint: String, onClose: () -> Unit, onScan: () -> Unit) {
+private fun SearchField(query: String, onQuery: (String) -> Unit, hint: String, onClose: () -> Unit, onScan: (() -> Unit)?) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     // Coming back to a finished search shows its results, not the keyboard.
@@ -225,7 +195,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, hint: String, 
                 }
             })
         if (query.isNotEmpty()) IconButton(onClick = { onQuery(""); focus.requestFocus() }) { AppIcon(AppSymbol.CLOSE, "Clear search") }
-        else IconButton(onClick = onScan) { AppIcon(AppSymbol.CAMERA, "Scan a package") }
+        else onScan?.let { IconButton(onClick = it) { AppIcon(AppSymbol.CAMERA, "Scan a package") } }
     }
 }
 
@@ -312,14 +282,15 @@ private fun PeekCard(peek: PeekState) {
 
 /** Identity and rare things only: the name of the place, and what narrows it. */
 @Composable
-internal fun MainTopBar(title: String, detail: String, onMenu: () -> Unit, waiting: Boolean = false, actions: @Composable RowScope.() -> Unit) {
+internal fun MainTopBar(title: String, detail: String, onMenu: () -> Unit, waiting: Boolean = false, back: Boolean = false, actions: @Composable RowScope.() -> Unit) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onMenu, modifier = Modifier.semantics { if (waiting) stateDescription = "Something needs you" }) {
+            if (back) IconButton(onClick = onMenu) { AppIcon(AppSymbol.BACK, "Back") }
+            else IconButton(onClick = onMenu, modifier = Modifier.semantics { if (waiting) stateDescription = "Something needs you" }) {
                 BadgedBox(badge = { if (waiting) Badge(containerColor = cautionColor) }) { AppIcon(AppSymbol.MENU, "Lists and settings") }
             }
             Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
-                Text(title, fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground)
+                Text(title, fontSize = 19.sp, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(13.sp, 19.sp, 1.sp), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground)
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             actions()
@@ -333,4 +304,17 @@ internal fun TopToggle(symbol: AppSymbol, description: String, active: Boolean, 
     IconButton(onClick = { Haptics.selection(view); onClick() }, modifier = Modifier.semantics { contentDescription = description },
         colors = if (active) IconButtonDefaults.iconButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
         else IconButtonDefaults.iconButtonColors()) { AppIcon(symbol) }
+}
+
+/** The way to the purchases, with how many of them still wait for something. */
+@Composable
+internal fun PurchasesButton(waiting: Int, onClick: () -> Unit) {
+    // The mark lies beside the button, not in it: a round button would cut its edge off.
+    Box {
+        IconButton(onClick = onClick, modifier = Modifier.semantics { if (waiting > 0) stateDescription = "$waiting to finish" }) { AppIcon(AppSymbol.RECEIPT, "Purchases") }
+        if (waiting > 0) Badge(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 3.dp), containerColor = cautionColor, contentColor = MaterialTheme.colorScheme.surface) {
+            // It stays one size, however large the text is.
+            with(LocalDensity.current) { Text(if (waiting > 9) "9+" else waiting.toString(), fontSize = 10.dp.toSp(), lineHeight = 12.dp.toSp(), letterSpacing = 0.sp) }
+        }
+    }
 }

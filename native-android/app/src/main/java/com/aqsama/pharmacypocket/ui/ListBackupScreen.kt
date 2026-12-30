@@ -40,6 +40,8 @@ internal class ListBackupModel : ViewModel() {
     var pendingExport by mutableStateOf<String?>(null)
     var exportPickerLaunched = false
     var working by mutableStateOf(false)
+    /** What the file now holds, said once it is written. */
+    var saved = "Backup saved"
     var error by mutableStateOf<String?>(null)
     var message by mutableStateOf<String?>(null)
     var importVersion by mutableIntStateOf(0)
@@ -59,7 +61,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
     onImport: suspend (List<ListBackup>, String?, ImportMode) -> Unit,
     modelKey: String = "list-backups", onDataChanged: suspend () -> Unit = {}, purchaseLists: List<PurchaseList> = emptyList(), purchaseStore: PurchaseStore? = null) {
     val model: ListBackupModel = viewModel(key = modelKey)
-    if (!model.initialized) { model.selectedKeys = setOf(initialKey); model.initialized = true }
+    if (!model.initialized) { model.selectedKeys = lists.mapTo(hashSetOf(initialKey)) { it.key }; model.initialized = true }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = model.viewModelScope
     var working by model::working
@@ -98,7 +100,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
             working = true
             try {
                 withContext(Dispatchers.IO) { requireNotNull(context.contentResolver.openOutputStream(uri, "wt")) { "This place can't be written to." } }.let { store.writeArchive(it, json.ifEmpty { null }, photos) }
-                message = "Backup saved"
+                message = model.saved
             } catch (e: Exception) { fail(e) }
             finally { working = false }
         }
@@ -108,7 +110,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
         model.pendingExport = null; model.exportPickerLaunched = false
         if (uri != null && json != null) scope.launch {
             working = true
-            try { withContext(Dispatchers.IO) { writeText(context, uri, json) }; message = "Backup saved" }
+            try { withContext(Dispatchers.IO) { writeText(context, uri, json) }; message = model.saved }
             catch (e: Exception) { fail(e) }
             finally { working = false }
         }
@@ -137,7 +139,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
             finally { working = false }
         }
     }
-    Scaffold(topBar = { ScreenTopBar("Import & export", { if (!working) onBack() }) }, bottomBar = {
+    Scaffold(topBar = { ScreenTopBar("Backup & restore", { if (!working) onBack() }) }, bottomBar = {
         Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 4.dp) {
             Column(Modifier.navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -150,6 +152,9 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
                             try {
                                 val selected = lists.filter { it.key in model.selectedKeys }
                                 val selection = BackupSelection(photos = model.photos, categories = model.categories)
+                                val medicines = selected.sumOf { list -> model.medicineIds[list.key]?.size ?: loadSnapshot(list.key).items.size }
+                                fun count(number: Int, one: String, many: String) = "%,d ".format(java.util.Locale.US, number) + if (number == 1) one else many
+                                model.saved = "Saved: " + listOfNotNull(count(selected.size, "list", "lists").takeIf { selected.isNotEmpty() }, count(medicines, "medicine", "medicines").takeIf { selected.isNotEmpty() }, count(purchaseLists.size, "purchase", "purchases").takeIf { exportsPurchases }).joinToString(", ")
                                 val output = selected.map { list -> list to exportList(list.key, selection.copy(medicineIds = model.medicineIds[list.key])) }
                                 model.pendingExport = if (output.isEmpty()) "" else withContext(Dispatchers.Default) { LibraryBackupCodec.encode(output) }
                             } catch (e: Exception) { fail(e) }
@@ -167,7 +172,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf("Export", "Import").forEachIndexed { index, label ->
+                    listOf("Save a backup", "Restore").forEachIndexed { index, label ->
                         SegmentedButton(selected = model.tab == index, onClick = { model.tab = index }, enabled = !working,
                             shape = SegmentedButtonDefaults.itemShape(index, 2)) { Text(label) }
                     }
@@ -177,7 +182,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Choose lists", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        TextButton(enabled = !working, onClick = { model.selectedKeys = lists.mapTo(hashSetOf()) { it.key }; model.medicineIds = emptyMap(); model.photos = true; model.categories = true; model.withPurchases = true }) { Text("Full library") }
+                        TextButton(enabled = !working, onClick = { model.selectedKeys = lists.mapTo(hashSetOf()) { it.key }; model.medicineIds = emptyMap(); model.photos = true; model.categories = true; model.withPurchases = true }) { Text("Everything") }
                     }
                 }
                 items(lists, key = { it.key }) { list ->
@@ -218,7 +223,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
                             }
                         }
                     }
-                    item { Text(if (model.mode == ImportMode.MERGE) "Matching IDs update. Other medicines stay. Matching Trash entries return to the list."
+                    item { Text(if (model.mode == ImportMode.MERGE) "Medicines you already have are updated, also from Trash. The others stay."
                         else "Unselected active medicines in each destination move to Trash. Existing Trash stays.", style = MaterialTheme.typography.bodySmall,
                         color = if (model.mode == ImportMode.REPLACE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
@@ -278,7 +283,7 @@ internal fun ListBackupScreen(lists: List<MedicationList>, initialKey: String, o
                 finally { working = false }
             }
         }) { Text("Import") } })
-    error?.let { text -> PocketDialog(onDismissRequest = { error = null }, title = { Text("Import & export") }, text = { androidx.compose.foundation.layout.Box(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { Text(text) } },
+    error?.let { text -> PocketDialog(onDismissRequest = { error = null }, title = { Text("Backup & restore") }, text = { androidx.compose.foundation.layout.Box(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { Text(text) } },
         confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } }) }
 }
 

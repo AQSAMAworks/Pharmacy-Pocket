@@ -13,10 +13,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import com.aqsama.pharmacypocket.data.ColorTheme
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +73,8 @@ fun SettingsScreen(
     onSetLargeText: (Boolean) -> Unit,
     onSetCurrency: (String) -> Unit,
     onSetTheme: (ThemePreference) -> Unit,
+    onSetColorTheme: (ColorTheme) -> Unit,
+    onSetPureBlack: (Boolean) -> Unit,
     onImport: (ParsedBackup, ImportMode) -> Unit,
     exportBackup: suspend () -> String,
     listName: String? = null,
@@ -128,9 +136,6 @@ fun SettingsScreen(
                     Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Categories, currency and Trash below belong to one list, so it is named; the rest is shared.
-                    Text("For ${listName ?: "My medications"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
                     SectionLabel("READING")
                     SettingsCard {
                         Row(
@@ -155,33 +160,19 @@ fun SettingsScreen(
 
                     SectionLabel("APPEARANCE")
                     SettingsCard {
-                        Column(
-                            Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                "Theme",
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                            Row(
-                                Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            ) {
-                                ThemePreference.entries.forEach { option ->
-                                    SoftChip(
-                                        label = option.label,
-                                        selected = snapshot.themePreference == option,
-                                        onClick = {
-                                            Haptics.selection(view)
-                                            onSetTheme(option)
-                                        },
-                                    )
-                                }
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Theme", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            ThemePicker(snapshot, onSetColorTheme)
+                            Text("Light or dark", Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                ThemePreference.entries.forEach { option -> SoftChip(option.label, snapshot.themePreference == option) { Haptics.selection(view); onSetTheme(option) } }
                             }
+                            if (snapshot.themePreference != ThemePreference.LIGHT) OptionRow("Black background when dark", "Easier at night, and lighter on the battery of an OLED screen", snapshot.pureBlack) { Haptics.selection(view); onSetPureBlack(it) }
                         }
                     }
+
+                    // What follows belongs to one list, so it is named; what is above is shared.
+                    Text("Only for ${listName ?: "My medications"}", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
 
                     SectionLabel("PRICING")
                     SettingsCard {
@@ -229,7 +220,7 @@ fun SettingsScreen(
                         Column {
                             SettingsActionRow(
                                 symbol = AppSymbol.COPY,
-                                title = if (onBackups == null) "Export JSON" else "Import & export",
+                                title = if (onBackups == null) "Export JSON" else "Backup & restore",
                                 description = if (onBackups == null) "Save a backup" else "Choose lists and medicines",
                                 onClick = {
                                     Haptics.action(view)
@@ -677,5 +668,38 @@ fun CategoryManagerScreen(
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { validationError = null }) { Text("OK") } },
         )
+    }
+}
+
+/** Each choice is a small piece of the app wearing it: its ground, a card, and the colour of a price. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ThemePicker(snapshot: AppSnapshot, onChoose: (ColorTheme) -> Unit) {
+    val view = LocalView.current
+    val context = LocalContext.current
+    val dark = LocalPharmacyDarkTheme.current
+    val inRow = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f) 3 else 4
+    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ColorTheme.entries.filter { it != ColorTheme.WALLPAPER || wallpaperColorsAvailable }.chunked(inRow).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        row.forEach { theme ->
+            val colors = remember(theme, dark, snapshot.pureBlack) { pharmacyColors(theme, dark, snapshot.pureBlack, context) }
+            val chosen = snapshot.colorTheme == theme
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).selectable(chosen, role = Role.RadioButton) { Haptics.selection(view); onChoose(theme) }.padding(2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Surface(Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(12.dp), color = colors.background,
+                    border = BorderStroke(if (chosen) 3.dp else 1.dp, if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
+                    Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(Modifier.fillMaxWidth().height(22.dp), shape = RoundedCornerShape(6.dp), color = colors.surface, border = BorderStroke(1.dp, colors.outlineVariant)) {
+                            Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) { Surface(Modifier.size(width = 26.dp, height = 7.dp), shape = RoundedCornerShape(50), color = colors.primary) {} }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            listOf(colors.primary, colors.primaryContainer).forEach { Surface(Modifier.size(11.dp), shape = RoundedCornerShape(50), color = it) {} }
+                        }
+                    }
+                }
+                Text(theme.label, fontSize = 13.sp, letterSpacing = 0.sp, maxLines = 1, softWrap = false, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium, color = if (chosen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+            repeat(inRow - row.size) { androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) }
+        } }
     }
 }

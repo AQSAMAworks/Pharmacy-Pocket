@@ -110,7 +110,7 @@ object BackupCodec {
             for (field in listOf("importedList", "photosIncluded", "categoriesIncluded")) if (root.has(field) && root.opt(field) !is Boolean) rejectImport(root, field, "a JSON boolean")
             val medicineArray = root.optJSONArray("medicines")
                 ?: rejectImport(root, "medicines", "an array of medicine objects")
-            require(medicineArray.length() <= if (root.optBoolean("importedList", false)) SpreadsheetLimits.maxRows else PharmacyDefaults.maxBackupMedicines) {
+            require(medicineArray.length() <= SpreadsheetLimits.maxRows) {
                 "This file contains too many medicines."
             }
 
@@ -318,7 +318,7 @@ object BackupCodec {
             }
             reader.endObject()
         }
-        require(medicines.size <= if (importedList) SpreadsheetLimits.maxRows else PharmacyDefaults.maxBackupMedicines) { "This file contains too many medicines." }
+        require(medicines.size <= SpreadsheetLimits.maxRows) { "This file contains too many medicines." }
         require(hasMedicines) { "This file does not contain a valid medicines list." }
         require(sourceVersion in 1..version) { "Backup version $sourceVersion is not supported by this app." }
         val completeSections = sections ?: buildSections(medicines, PharmacyDefaults.categories)

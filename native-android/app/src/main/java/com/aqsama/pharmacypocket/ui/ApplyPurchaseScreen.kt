@@ -1,6 +1,7 @@
 package com.aqsama.pharmacypocket.ui
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -16,10 +17,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.aqsama.pharmacypocket.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +39,8 @@ internal const val NEW_LIST_KEY = "new"
 /** The last look before a purchase becomes stock. What the app is unsure about waits for an answer and is left out until then. */
 @Composable
 internal fun ApplyPurchaseScreen(list: PurchaseList, purchases: List<PurchaseList>, lists: List<MedicationList>, initialKey: String, busy: Boolean, loadSnapshot: suspend (String) -> AppSnapshot,
-    onBack: () -> Unit, onApply: (key: String, plan: ApplyPlan, newName: String) -> Unit) {
+    /** Prices typed here by row. They outlive a change of list and a step back. */
+    prices: MutableMap<String, String>, onBack: () -> Unit, onApply: (key: String, plan: ApplyPlan, newName: String) -> Unit) {
     val view = LocalView.current
     val manual = lists.filter { !it.imported }
     var key by rememberSaveable { mutableStateOf(initialKey.takeIf { wanted -> manual.any { it.key == wanted } } ?: NEW_LIST_KEY) }
@@ -46,7 +51,7 @@ internal fun ApplyPurchaseScreen(list: PurchaseList, purchases: List<PurchaseLis
     var showNew by rememberSaveable(key) { mutableStateOf(key == NEW_LIST_KEY) }
     // A decision is a medicine ID, or one of the two words below.
     val decisions = rememberSaveable(key, saver = decisionsSaver) { mutableStateMapOf() }
-    val prices = rememberSaveable(key, saver = decisionsSaver) { mutableStateMapOf() }
+    var optionsOpen by rememberSaveable { mutableStateOf(false) }
     var pricing by rememberSaveable { mutableStateOf<String?>(null) }
     var deciding by rememberSaveable { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -70,11 +75,18 @@ internal fun ApplyPurchaseScreen(list: PurchaseList, purchases: List<PurchaseLis
     var sameMoney by rememberSaveable(key) { mutableStateOf(false) }
     val otherMoney = snapshot != null && !snapshot.currency.trim().equals(list.currency.trim(), ignoreCase = true)
     val options = ApplyOptions(addQuantity, spreadBonus)
+    fun medicineOf(line: PurchaseLine) = (choices[line.id] as? LineChoice.Update)?.let { byId[it.medicineId] }
+    fun priceOf(line: PurchaseLine): Long? = prices[line.id]?.toLongOrNull() ?: medicineOf(line)?.official ?: line.sellingPrice
+    val arriving = list.waiting.filter { choices[it.id] is LineChoice.Create || choices[it.id] is LineChoice.Update }
+    val unpriced = arriving.count { priceOf(it) == null }
+    val losing = arriving.count { line -> priceOf(line)?.let { price -> unitCost(line, options)?.let { it > BigDecimal(price) } } == true }
+    val decide: (String, String) -> Unit = { id, decision -> Haptics.selection(view); if (decisions[id] != decision) prices.remove(id); decisions[id] = decision }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = { ScreenTopBar("Add to medicines", onBack) }, bottomBar = {
         Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
             Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 if (open > 0) Text("$open unanswered ${if (open == 1) "row stays" else "rows stay"} on the purchase list for later.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
-                Button(enabled = !busy && included > 0 && snapshot != null && (!otherMoney || sameMoney) && (!making || newName.isNotBlank()), onClick = { Haptics.action(view); onApply(key, planPurchase(list, choices, snapshot?.items.orEmpty(), options, prices.mapNotNull { (id, price) -> price.toLongOrNull()?.let { id to it } }.toMap()), newName.trim()) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                PriceCheck(unpriced, losing)
+                Button(enabled = !busy && included > 0 && snapshot != null && (!otherMoney || sameMoney) && (!making || newName.isNotBlank()), onClick = { Haptics.action(view); onApply(key, planPurchase(list, choices, snapshot?.items.orEmpty(), options, prices.filterKeys { id -> list.lines.any { it.id == id } }.mapNotNull { (id, price) -> price.toLongOrNull()?.let { id to it } }.toMap()), newName.trim()) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     Text(if (busy) "Saving…" else if (making) "Make a list of $included ${if (included == 1) "item" else "items"}" else "Add $included ${if (included == 1) "item" else "items"}")
                 }
             }
@@ -96,17 +108,16 @@ internal fun ApplyPurchaseScreen(list: PurchaseList, purchases: List<PurchaseLis
                 }
             }
             item {
-                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        OptionRow("Add to stock", if (making) "Quantity and bonus become what each medicine has" else "Quantity and bonus are added to what each medicine has", addQuantity) { addQuantity = it }
-                        if (list.waiting.any { (it.bonus ?: 0) > 0 }) OptionRow("Spread the bonus over the cost", "12 for the price of 10 makes each one cheaper", spreadBonus) { spreadBonus = it }
-                    }
+                val hasBonus = list.waiting.any { (it.bonus ?: 0) > 0 }
+                OptionsCard(listOfNotNull(if (addQuantity) "Adds to stock" else "Stock stays as it is", if (hasBonus) if (spreadBonus) "bonus spread over the cost" else "bonus not spread" else null).joinToString(" · "), optionsOpen, { optionsOpen = !optionsOpen }) {
+                    OptionRow("Add to stock", if (making) "Quantity and bonus become what each medicine has" else "Quantity and bonus are added to what each medicine has", addQuantity) { addQuantity = it }
+                    if (hasBonus) OptionRow("Spread the bonus over the cost", "12 for the price of 10 makes each one cheaper", spreadBonus) { spreadBonus = it }
+                    Text(if (making) "The list stays linked to this invoice and its photos. Set prices here or later, then move everything to another list." else "Purchase price, manufacturer, dates and strips are filled in. Your names, notes and selling prices stay unless you change them here.", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            item { Text(if (making) "The items become a medicine list of their own, linked to this invoice and its photos. Set selling prices here or later, then move them to any other list." else "Purchase price, manufacturer, dates and strips are filled in. Your names and notes stay, and so do selling prices unless you change one here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (snapshot == null) { item { problem?.let { Text(it, color = MaterialTheme.colorScheme.error) } ?: LinearProgressIndicator(Modifier.fillMaxWidth()) }; return@LazyColumn }
-            section("Is it the same medicine?", ask) { line -> MatchRow(line, choices[line.id], byId, options, question = true, prices[line.id]?.toLongOrNull(), { pricing = line.id }) { deciding = line.id } }
-            section("Updates", updates) { line -> MatchRow(line, choices[line.id], byId, options, question = false, prices[line.id]?.toLongOrNull(), { pricing = line.id }) { deciding = line.id } }
+            section("Is it the same medicine?", ask) { line -> MatchRow(line, choices[line.id], byId, options, priceOf(line), { pricing = line.id }, { decide(line.id, it) }) { deciding = line.id } }
+            section("Updates", updates) { line -> MatchRow(line, choices[line.id], byId, options, priceOf(line), { pricing = line.id }, { decide(line.id, it) }) { deciding = line.id } }
             if (fresh.isNotEmpty()) {
                 item {
                     Row(Modifier.fillMaxWidth().toggleable(showNew, role = Role.Button) { showNew = it }.padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -114,7 +125,7 @@ internal fun ApplyPurchaseScreen(list: PurchaseList, purchases: List<PurchaseLis
                         AppIcon(if (showNew || fresh.size <= 6) AppSymbol.COLLAPSE else AppSymbol.EXPAND, if (showNew) "Hide new items" else "Show new items", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (showNew || fresh.size <= 6) items(fresh, key = { it.id }) { line -> MatchRow(line, choices[line.id], byId, options, question = false, prices[line.id]?.toLongOrNull(), { pricing = line.id }) { deciding = line.id } }
+                if (showNew || fresh.size <= 6) items(fresh, key = { it.id }) { line -> MatchRow(line, choices[line.id], byId, options, priceOf(line), { pricing = line.id }, { decide(line.id, it) }) { deciding = line.id } }
             }
         }
     }
@@ -127,7 +138,7 @@ internal fun ApplyPurchaseScreen(list: PurchaseList, purchases: List<PurchaseLis
     }
     deciding?.let { id ->
         val line = list.waiting.firstOrNull { it.id == id } ?: run { deciding = null; return@let }
-        MatchSheet(line, snapshot?.items.orEmpty(), (matched[id] as? LineChoice.Ask)?.suggestions.orEmpty(), onDismiss = { deciding = null }) { decision -> Haptics.selection(view); if (decisions[id] != decision) prices.remove(id); decisions[id] = decision; deciding = null }
+        MatchSheet(line, snapshot?.items.orEmpty(), (matched[id] as? LineChoice.Ask)?.suggestions.orEmpty(), onDismiss = { deciding = null }) { decision -> decide(id, decision); deciding = null }
     }
 }
 
@@ -145,55 +156,102 @@ internal fun OptionRow(title: String, detail: String, checked: Boolean, onChange
     }
 }
 
+/** What will happen, in one line. The switches behind it are changed rarely. */
 @Composable
-private fun MatchRow(line: PurchaseLine, choice: LineChoice?, medicines: Map<String, Medicine>, options: ApplyOptions, question: Boolean, newPrice: Long?, onPrice: () -> Unit, onClick: () -> Unit) {
+internal fun OptionsCard(summary: String, open: Boolean, onToggle: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+        Column {
+            Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onToggle).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(if (open) "Close" else "Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            if (open) Column(Modifier.padding(horizontal = 14.dp)) { content() }
+        }
+    }
+}
+
+/** Said above the button, because each of these is a sale that goes wrong later. */
+@Composable
+internal fun PriceCheck(unpriced: Int, losing: Int) {
+    if (unpriced == 0 && losing == 0) return
+    Text(listOfNotNull(if (unpriced > 0) "$unpriced without a price" else null, if (losing > 0) "$losing ${if (losing == 1) "sells" else "sell"} at a loss" else null).joinToString(" · "), Modifier.padding(bottom = 6.dp),
+        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = if (losing > 0) MaterialTheme.colorScheme.error else cautionColor)
+}
+
+/** One fact: its label in a column that never moves, then what it was, then what it becomes. */
+@Composable
+internal fun ChangeLine(label: String, before: String?, now: String, color: Color? = null, inset: androidx.compose.ui.unit.Dp = 0.dp, note: String? = null, noteColor: Color? = null) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.padding(start = inset).width(96.dp - inset).alignByBaseline(), fontSize = 14.sp, lineHeight = 20.sp, color = quiet)
+        Text(androidx.compose.ui.text.buildAnnotatedString {
+            if (before != null && before != now) { append(before); append(" → ") }
+            pushStyle(androidx.compose.ui.text.SpanStyle(color = color ?: MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)); append(now); pop()
+            if (note != null) { pushStyle(androidx.compose.ui.text.SpanStyle(color = noteColor ?: quiet)); append("  $note"); pop() }
+        }, Modifier.weight(1f).alignByBaseline(), fontSize = 15.sp, lineHeight = 21.sp, color = quiet, style = TextStyle(textDirection = TextDirection.Ltr))
+    }
+}
+
+/** Two buttons settle most questions without opening anything. */
+@Composable
+internal fun SameOrNew(choice: LineChoice.Ask, medicines: Map<String, Medicine>, onDecide: (String) -> Unit) {
+    val near = choice.suggestions.firstNotNullOfOrNull { medicines[it] } ?: return
+    Text("Looks like “${near.name}”", fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurface)
+    Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton(onClick = { onDecide(near.id) }, contentPadding = PaddingValues(horizontal = 16.dp)) { Text("Same") }
+        OutlinedButton(onClick = { onDecide("new") }, contentPadding = PaddingValues(horizontal = 16.dp)) { Text("New") }
+    }
+}
+
+@Composable
+internal fun ReviewRow(name: String, asking: Boolean, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = if (asking) cautionContainer else MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(name, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, textAlign = nameSide(name), style = TextStyle(textDirection = TextDirection.Content), color = MaterialTheme.colorScheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+                content()
+            }
+            AppIcon(AppSymbol.NEXT, "Choose the medicine", Modifier.size(18.dp).align(Alignment.CenterVertically), MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun MatchRow(line: PurchaseLine, choice: LineChoice?, medicines: Map<String, Medicine>, options: ApplyOptions, price: Long?, onPrice: () -> Unit, onDecide: (String) -> Unit, onClick: () -> Unit) {
     val medicine = (choice as? LineChoice.Update)?.let { medicines[it.medicineId] }
     val cost = unitCost(line, options)
-    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = if (question && choice is LineChoice.Ask) cautionContainer else MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(line.name, style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
-                Text(when {
-                    choice is LineChoice.Ask -> "Like “${choice.suggestions.firstNotNullOfOrNull { medicines[it] }?.name.orEmpty()}”. Same or new?"
-                    choice is LineChoice.Skip -> "Left out"
-                    medicine != null && productKey(medicine.name) != productKey(line.name) -> "Goes to “${medicine.name}”"
-                    choice is LineChoice.Create -> "New medicine · ${line.units} × ${cost?.let { formatAmount(it) } ?: "?"}"
-                    else -> "Stock ${medicine?.quantity ?: 0} → ${(medicine?.quantity ?: 0) + if (options.addQuantity) line.units else 0}"
-                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (medicine != null && cost != null) {
-                    val before = medicine.purchasePrice
+    ReviewRow(line.name, choice is LineChoice.Ask, onClick) {
+        when (choice) {
+            is LineChoice.Ask -> SameOrNew(choice, medicines, onDecide)
+            is LineChoice.Skip -> Text("Left out", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> {
+                if (medicine != null && productKey(medicine.name) != productKey(line.name)) Text("Goes to “${medicine.name}”", fontSize = 14.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // The price first: it is the one thing here that is the pharmacist's to say.
+                val profit = price?.let { cost?.let { spent -> BigDecimal(price).subtract(spent) } }
+                Surface(onClick = onPrice, shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                    Row(Modifier.heightIn(min = 48.dp).padding(end = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Price", Modifier.padding(start = 10.dp).width(86.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                        Column(Modifier.weight(1f)) {
+                            Text(if (price == null) "Set the price" else if (medicine?.official != null && medicine.official != price) "${formatPrice(medicine.official)} → ${formatPrice(price)}" else formatPrice(price), fontSize = if (price == null) 15.sp else 19.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, style = TextStyle(textDirection = TextDirection.Ltr))
+                            profitNote(price, cost)?.let { Text(it, fontSize = 13.sp, color = if ((profit?.signum() ?: 1) <= 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        AppIcon(AppSymbol.EDIT, "Change the selling price", Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                val edge = 10.dp
+                if (cost != null) {
+                    val before = medicine?.purchasePrice
                     val change = before?.let { cost.compareTo(it) } ?: 0
-                    Text(if (before == null || change == 0) "Purchase price ${formatAmount(cost)}" else "Purchase price ${formatAmount(before)} → ${formatAmount(cost)} ${if (change > 0) "▲" else "▼"}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold,
-                        color = if (change > 0) cautionColor else MaterialTheme.colorScheme.onSurface)
+                    ChangeLine("Purchase", before?.takeIf { change != 0 }?.let { formatAmount(it) }, formatAmount(cost), if (change > 0) cautionColor else null, edge, if (change > 0) "▲" else if (change < 0) "▼" else null, if (change > 0) cautionColor else null)
                 }
+                val stock = medicine?.quantity
+                if (options.addQuantity) ChangeLine("In stock", (stock ?: 0).takeIf { medicine != null }?.toString(), "${(stock ?: 0) + line.units}", inset = edge) else stock?.let { ChangeLine("In stock", null, "$it", inset = edge) }
                 // An expiry date never changes without being said.
-                val arriving = looseMonth(line.expiry)
-                if (choice is LineChoice.Update || choice is LineChoice.Create) {
-                    val old = medicine?.expiry
-                    val kept = medicine?.let { applyLine(line, it, options).expiry }
-                    val text = when {
-                        arriving == null -> null
-                        old == null -> "Expires ${formatMonth(arriving)}"
-                        kept == old && old != arriving -> "Keeps ${formatMonth(old)}, older packs first"
-                        old == arriving -> null
-                        else -> "Expires ${formatMonth(old)} → ${formatMonth(arriving)}"
-                    }
-                    val alert = expiresSoon(arriving) || old != null && arriving != null && arriving < old
-                    text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (expiresNow(arriving)) MaterialTheme.colorScheme.error else if (alert) cautionColor else MaterialTheme.colorScheme.onSurfaceVariant) }
-                    val price = newPrice ?: medicine?.official ?: line.sellingPrice
-                    val loses = price != null && cost != null && cost >= BigDecimal(price)
-                    TextButton(onClick = onPrice, contentPadding = PaddingValues(0.dp), colors = if (loses) ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error) else ButtonDefaults.textButtonColors()) {
-                        Text(when {
-                            price == null -> "Set your selling price"
-                            loses -> "Sells ${formatPrice(price)}, no profit"
-                            cost != null -> "Sells ${formatPrice(price)} · profit ${formatAmount(BigDecimal(price).subtract(cost))}"
-                            else -> "Sells ${formatPrice(price)}"
-                        })
-                        Spacer(Modifier.width(6.dp)); AppIcon(AppSymbol.EDIT, "Change the selling price", Modifier.size(16.dp))
-                    }
-                }
+                val arriving = looseMonth(line.expiry); val old = medicine?.expiry
+                val kept = if (medicine != null && arriving != null) applyLine(line, medicine, options).expiry else arriving
+                if (kept != null && arriving != null) ChangeLine("Expires", old?.let(::formatMonth), formatMonth(kept), if (expiresNow(kept)) MaterialTheme.colorScheme.error else if (expiresSoon(kept) || old != null && kept < old) cautionColor else null, edge,
+                    if (kept != arriving) "older packs first" else null)
             }
-            AppIcon(AppSymbol.NEXT, "Choose the medicine", Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

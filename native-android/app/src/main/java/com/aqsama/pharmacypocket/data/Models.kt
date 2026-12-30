@@ -71,12 +71,22 @@ data class AppSnapshot(
     val themePreference: ThemePreference,
     val trashCount: Int = 0,
     val showCosts: Boolean = true,
+    val colorTheme: ColorTheme = ColorTheme.GREEN,
+    val pureBlack: Boolean = false,
 )
 
 data class TrashedMedicine(
     val medicine: Medicine,
     val deletedAt: Long,
+    /** It is not lost: it went to another list. */
+    val moved: Boolean = false,
 )
+
+/** The colours the app wears. Every one of them exists in light and dark. */
+enum class ColorTheme(val label: String) { GREEN("Green"), BLUE("Blue"), PURPLE("Purple"), ROSE("Rose"), SAND("Sand"), GRAPHITE("Graphite"), WALLPAPER("Wallpaper") }
+
+/** How the app looks, whichever list is open. */
+data class Appearance(val theme: ThemePreference, val color: ColorTheme, val pureBlack: Boolean)
 
 enum class MedicineSort(val label: String) {
     DEFAULT("Default"),
@@ -87,6 +97,7 @@ enum class MedicineSort(val label: String) {
     PRICE_ASC("Price, low to high"),
     PRICE_DESC("Price, high to low"),
     PRICE_CHANGED("Price changed lately"),
+    EXPIRY("Expires first"),
 }
 
 enum class ImportMode { MERGE, REPLACE }
@@ -120,7 +131,6 @@ data class ParsedBackup(
 
 object PharmacyDefaults {
     const val maxCategories = 256
-    const val maxBackupMedicines = 5_000
     const val maxBackupBytes = 128 * 1024 * 1024
     const val generalSubcategory = "General"
     val categoryColors = listOf(
@@ -241,10 +251,10 @@ data class MedicineFilters(
 )
 
 /** Medicines that wait for the pharmacist to do something. */
-enum class Attention(val label: String) {
-    NO_PRICE("No price") { override fun matches(item: Medicine) = !item.imported && item.official == null },
-    EXPIRING("Expiring") { override fun matches(item: Medicine) = item.quantity != 0L && expiresSoon(item.expiry) },
-    OUT_OF_STOCK("Out of stock") { override fun matches(item: Medicine) = !item.imported && item.quantity == 0L };
+enum class Attention {
+    NO_PRICE { override fun matches(item: Medicine) = !item.imported && item.official == null },
+    EXPIRING { override fun matches(item: Medicine) = item.quantity != 0L && expiresSoon(item.expiry) },
+    OUT_OF_STOCK { override fun matches(item: Medicine) = !item.imported && item.quantity == 0L };
     abstract fun matches(item: Medicine): Boolean
 }
 
@@ -302,6 +312,11 @@ fun compareMedicines(left: Medicine, right: Medicine, sort: MedicineSort): Int =
     MedicineSort.PRICE_CHANGED -> {
         val changed = (right.priceChangedAt ?: 0L).compareTo(left.priceChangedAt ?: 0L)
         if (changed != 0) changed else compareNames(left.name, right.name)
+    }
+    MedicineSort.EXPIRY -> {
+        val far = java.time.YearMonth.of(9999, 1)
+        val date = (left.expiry ?: far).compareTo(right.expiry ?: far)
+        if (date != 0) date else compareNames(left.name, right.name)
     }
     MedicineSort.DATE_ASC -> {
         val date = (left.createdAt ?: 0L).compareTo(right.createdAt ?: 0L)

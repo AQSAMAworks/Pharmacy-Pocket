@@ -28,19 +28,27 @@ internal fun LibraryDrawer(lists: List<MedicationList>, selectedKey: String, ena
     onSpreadsheet: () -> Unit, onImportSettings: () -> Unit, onBackups: () -> Unit, onSettings: () -> Unit,
     importSettingsAvailable: Boolean = true, attention: List<PeekChoice> = emptyList(), counts: Map<String, Int> = emptyMap(), added: Map<String, Long> = emptyMap(),
     onPaste: (() -> Unit)? = null, onShare: ((MedicationList) -> Unit)? = null, onDelete: ((MedicationList) -> Unit)? = null,
-    trashCount: Int = 0, onTrash: (() -> Unit)? = null, deleted: List<MedicationList> = emptyList(), onRestore: (MedicationList) -> Unit = {}) {
+    purchases: String? = null, onPurchases: (() -> Unit)? = null, onMoveAll: ((MedicationList) -> Unit)? = null, trashCount: Int = 0, onTrash: (() -> Unit)? = null, deleted: List<MedicationList> = emptyList(), onRestore: (MedicationList) -> Unit = {},
+    /** Lets the phone's Back close the menu before anything behind it. */
+    drawerState: DrawerState? = null) {
     var search by remember { mutableStateOf("") }
     val needle = normalizeSearch(search.trim())
     val manual = lists.filter { !it.imported }
     val imported = lists.filter { it.imported }
-    ModalDrawerSheet(Modifier.widthIn(max = 340.dp), drawerContainerColor = MaterialTheme.colorScheme.background) {
+    val sheet: @Composable (@Composable ColumnScope.() -> Unit) -> Unit = { content ->
+        if (drawerState != null) ModalDrawerSheet(drawerState, Modifier.widthIn(max = 340.dp), drawerContainerColor = MaterialTheme.colorScheme.background, content = content)
+        else ModalDrawerSheet(Modifier.widthIn(max = 340.dp), drawerContainerColor = MaterialTheme.colorScheme.background, content = content)
+    }
+    sheet {
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 item { Text("Pharmacy Pocket", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground) }
+                onPurchases?.let { open -> item { DrawerRow(AppSymbol.RECEIPT, "Purchases", null, false, detail = purchases) { if (enabled) open() } } }
                 if (attention.isNotEmpty()) item {
-                    Surface(shape = RoundedCornerShape(20.dp), color = cautionContainer, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                    var all by remember { mutableStateOf(false) }
+                    Surface(shape = RoundedCornerShape(20.dp), color = cautionContainer, modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp)) {
                         Column(Modifier.padding(vertical = 4.dp)) {
-                            attention.forEach { choice ->
+                            attention.take(if (all) attention.size else 2).forEach { choice ->
                                 Surface(onClick = { if (enabled) choice.onChoose() }, color = Color.Transparent) {
                                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         AppIcon(choice.symbol, tint = cautionColor)
@@ -52,6 +60,7 @@ internal fun LibraryDrawer(lists: List<MedicationList>, selectedKey: String, ena
                                     }
                                 }
                             }
+                            if (!all && attention.size > 2) TextButton(onClick = { all = true }, modifier = Modifier.padding(start = 38.dp)) { Text("${attention.size - 2} more") }
                         }
                     }
                 }
@@ -59,12 +68,12 @@ internal fun LibraryDrawer(lists: List<MedicationList>, selectedKey: String, ena
                     OutlinedTextField(search, { search = it }, singleLine = true, placeholder = { Text("Find a list") }, shape = RoundedCornerShape(16.dp),
                         leadingIcon = { AppIcon(AppSymbol.SEARCH) }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
                 }
-                item { DrawerHeading("Manual lists") { IconButton(onClick = onCreate, enabled = enabled) { AppIcon(AppSymbol.ADD, "Create manual list") } } }
+                item { DrawerHeading("My lists") { IconButton(onClick = onCreate, enabled = enabled) { AppIcon(AppSymbol.ADD, "Create a list") } } }
                 // With a single list, "all" would be the same list again.
                 if (manual.size > 1) item {
-                    DrawerRow(AppSymbol.FIELDS, "All manual lists", manual.mapNotNull { counts[it.key] }.takeIf { it.isNotEmpty() }?.sum()?.toString(), selectedKey == ALL_MANUAL_LISTS) { if (enabled) onSelect(ALL_MANUAL_LISTS) }
+                    DrawerRow(AppSymbol.FIELDS, "All my lists", manual.mapNotNull { counts[it.key] }.takeIf { it.isNotEmpty() }?.sum()?.toString(), selectedKey == ALL_MANUAL_LISTS) { if (enabled) onSelect(ALL_MANUAL_LISTS) }
                 }
-                items(manual.filter { normalizeSearch(it.name).contains(needle) }, key = { it.key }) { list -> DrawerList(list, AppSymbol.PILL, counts[list.key], added[list.key], list.key == selectedKey, enabled, onSelect, onRename, onShare, onDelete) }
+                items(manual.filter { normalizeSearch(it.name).contains(needle) }, key = { it.key }) { list -> DrawerList(list, AppSymbol.PILL, counts[list.key], added[list.key], list.key == selectedKey, enabled, onSelect, onRename, onShare, onDelete, onMoveAll = onMoveAll.takeIf { manual.size > 1 && (counts[list.key] ?: 0) > 0 }) }
                 item { DrawerHeading("Imported lists") { IconButton(onClick = onSpreadsheet, enabled = enabled) { AppIcon(AppSymbol.ADD, "Import spreadsheet") } } }
                 items(imported.filter { normalizeSearch(it.name).contains(needle) }, key = { it.key }) { list ->
                     DrawerList(list, AppSymbol.FIELDS, counts[list.key], added[list.key], list.key == selectedKey, enabled, onSelect, onRename, onShare, onDelete, (onImportSettings).takeIf { importSettingsAvailable && list.key == selectedKey })
@@ -83,9 +92,9 @@ internal fun LibraryDrawer(lists: List<MedicationList>, selectedKey: String, ena
             HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 onPaste?.let { DrawerRow(AppSymbol.PASTE, "Paste a list", null, false) { if (enabled) it() } }
-                DrawerRow(AppSymbol.COPY, "Import & export", null, false) { if (enabled) onBackups() }
+                DrawerRow(AppSymbol.COPY, "Backup & restore", null, false) { if (enabled) onBackups() }
                 onTrash?.let { DrawerRow(AppSymbol.TRASH, "Trash", trashCount.takeIf { it > 0 }?.toString(), false) { if (enabled) it() } }
-                DrawerRow(AppSymbol.GEAR, "Settings", null, false) { if (enabled) onSettings() }
+                DrawerRow(AppSymbol.GEAR, "Settings", null, false, detail = "Themes, text size, categories") { if (enabled) onSettings() }
             }
         }
     }
@@ -116,13 +125,14 @@ private fun DrawerRow(symbol: AppSymbol, label: String, badge: String?, selected
 
 @Composable
 private fun DrawerList(list: MedicationList, symbol: AppSymbol, count: Int?, added: Long?, selected: Boolean, enabled: Boolean, onSelect: (String) -> Unit, onRename: (MedicationList) -> Unit,
-    onShare: ((MedicationList) -> Unit)?, onDelete: ((MedicationList) -> Unit)?, onImportSettings: (() -> Unit)? = null) {
+    onShare: ((MedicationList) -> Unit)?, onDelete: ((MedicationList) -> Unit)?, onImportSettings: (() -> Unit)? = null, onMoveAll: ((MedicationList) -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
     DrawerRow(symbol, list.name, count?.let { "%,d".format(java.util.Locale.US, it) }, selected, detail = added?.let { "Added ${formatDate(it)}" }, trailing = {
         Box {
             IconButton(onClick = { menu = true }, enabled = enabled) { AppIcon(AppSymbol.MORE, "Manage ${list.name}", Modifier.size(20.dp)) }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text("Rename") }, leadingIcon = { AppIcon(AppSymbol.EDIT) }, onClick = { menu = false; onRename(list) })
+                onMoveAll?.let { DropdownMenuItem({ Text("Move or copy all") }, leadingIcon = { AppIcon(AppSymbol.MOVE) }, onClick = { menu = false; it(list) }) }
                 onShare?.let { DropdownMenuItem({ Text("Share as text") }, leadingIcon = { AppIcon(AppSymbol.SHARE) }, onClick = { menu = false; it(list) }) }
                 onImportSettings?.let { DropdownMenuItem({ Text("Import settings") }, leadingIcon = { AppIcon(AppSymbol.SETTINGS) }, onClick = { menu = false; it() }) }
                 if (onDelete != null && list.id != null) DropdownMenuItem({ Text("Delete list") }, leadingIcon = { AppIcon(AppSymbol.TRASH) }, onClick = { menu = false; onDelete(list) })

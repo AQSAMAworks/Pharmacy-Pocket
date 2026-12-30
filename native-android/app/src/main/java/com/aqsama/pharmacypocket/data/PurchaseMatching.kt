@@ -16,34 +16,38 @@ private val unitWords = mapOf("tablets" to "tab", "tablet" to "tab", "tabs" to "
     "ampoule" to "amp", "ampoules" to "amp", "amps" to "amp", "ointment" to "oint", "injection" to "inj", "drops" to "drop", "gm" to "g", "gram" to "g", "suppository" to "supp", "suppositories" to "supp",
     "mcg" to "ug", "µg" to "ug", "μg" to "ug", "ملغم" to "mg", "ملغ" to "mg", "مل" to "ml", "غم" to "g")
 
-private fun words(name: String): List<String> = Regex("[a-z\\u00b5\\u03bc]+|[\\u0621-\\u064a]+|\\d+(?:[.,]\\d+)*").findAll(normalizeSearch(name)).map { unitWords[it.value] ?: it.value }.toList()
+private val wordPattern = Regex("[a-z\\u00b5\\u03bc]+|[\\u0621-\\u064a]+|\\d+(?:[.,]\\d+)*")
+private fun words(name: String): List<String> = wordPattern.findAll(normalizeSearch(name)).map { unitWords[it.value] ?: it.value }.toList()
 
 /** The same product however it was typed: order, case, spacing and the maker's name don't count. Every number does. */
-fun productKey(name: String, company: String = ""): String {
-    val all = words(name)
-    val maker = words(company).toSet()
+fun productKey(name: String, company: String = ""): String = productKey(words(name), company)
+
+private fun productKey(all: List<String>, company: String): String {
+    val maker = if (company.isBlank()) emptySet() else words(company).toSet()
     val kept = if (maker.isEmpty()) all else all.filterIndexed { index, word -> index == 0 || word !in maker }
     return kept.sorted().joinToString(" ")
 }
 
-private fun numbers(words: List<String>) = words.filter { it[0].isDigit() }.sorted()
+/** A name taken apart once, because a long list compares it thousands of times. */
+private class NameParts(val words: List<String>) {
+    val first = words.firstOrNull().orEmpty()
+    val numbers = words.filter { it[0].isDigit() }.sorted()
+    val letters = words.filterNot { it[0].isDigit() }.toSet()
+}
+
+/** A brand misread by one letter should still be offered. */
+private fun nearFirst(a: String, b: String) = a == b || editDistance(a, b) <= 1 + a.length / 6
 
 /** 0 when any strength or pack size differs: a near name with another number is another product. */
-fun productSimilarity(left: String, right: String): Double {
-    val a = words(left); val b = words(right)
-    if (a.isEmpty() || b.isEmpty()) return 0.0
-    val leftNumbers = numbers(a); val rightNumbers = numbers(b)
-    val shorter = if (leftNumbers.size <= rightNumbers.size) leftNumbers else rightNumbers
-    val longer = (if (leftNumbers.size <= rightNumbers.size) rightNumbers else leftNumbers).toMutableList()
-    if (!shorter.all { longer.remove(it) }) return 0.0
-    val leftWords = a.filterNot { it[0].isDigit() }.toSet(); val rightWords = b.filterNot { it[0].isDigit() }.toSet()
-    if (leftWords.isEmpty() || rightWords.isEmpty()) return 0.0
-    val shared = leftWords.count { it in rightWords }
-    // A brand misread by one letter should still be offered.
-    val near = if (a.first() == b.first() || editDistance(a.first(), b.first()) <= 1 + a.first().length / 6) 1 else 0
-    if (near == 0) return 0.0
-    val base = shared.toDouble() / minOf(leftWords.size, rightWords.size)
-    return if (a.first() == b.first()) (0.5 + base / 2) else 0.4 + base / 2
+fun productSimilarity(left: String, right: String): Double = similarity(NameParts(words(left)), NameParts(words(right)))
+
+private fun similarity(a: NameParts, b: NameParts): Double {
+    if (a.letters.isEmpty() || b.letters.isEmpty()) return 0.0
+    val shorter = if (a.numbers.size <= b.numbers.size) a.numbers else b.numbers
+    val longer = (if (a.numbers.size <= b.numbers.size) b.numbers else a.numbers).toMutableList()
+    if (!shorter.all { longer.remove(it) } || !nearFirst(a.first, b.first)) return 0.0
+    val base = a.letters.count { it in b.letters }.toDouble() / minOf(a.letters.size, b.letters.size)
+    return if (a.first == b.first) (0.5 + base / 2) else 0.4 + base / 2
 }
 
 private fun editDistance(a: String, b: String): Int {
@@ -59,22 +63,26 @@ private fun editDistance(a: String, b: String): Int {
 
 /**
  * [remembered] maps the product key of earlier purchases to the medicine they were added to, so a pairing the pharmacist
- * made once is not asked again.
+ * made once is not asked again. Without [near] only the same product is looked for; [onEach] may stop a long search by throwing.
  */
-fun matchLines(lines: List<PurchaseLine>, medicines: List<Medicine>, remembered: Map<String, String> = emptyMap()): Map<String, LineChoice> {
+fun matchLines(lines: List<PurchaseLine>, medicines: List<Medicine>, remembered: Map<String, String> = emptyMap(), near: Boolean = true, onEach: () -> Unit = {}): Map<String, LineChoice> {
     val byId = medicines.associateBy { it.id }
-    val byKey = medicines.groupBy { productKey(it.name, it.fact(ImportField.MANUFACTURER)) }
-    val byFirst = medicines.groupBy { words(it.name).firstOrNull()?.take(1).orEmpty() }
+    val parts = medicines.map { it to NameParts(words(it.name)) }
+    val byKey = parts.groupBy({ (item, name) -> productKey(name.words, item.fact(ImportField.MANUFACTURER)) }, { it.first })
+    // By first letter, then by first word: whole families are passed over with one comparison.
+    val families = if (near) parts.groupBy { it.second.first }.entries.groupBy { it.key.take(1) } else emptyMap()
     return lines.associate { line ->
-        val key = productKey(line.name, line.company)
+        onEach()
+        val name = NameParts(words(line.name))
+        val key = productKey(name.words, line.company)
         val same = byKey[key].orEmpty()
         val choice = when {
             !line.received || line.name.contains("[unreadable]", ignoreCase = true) -> LineChoice.Skip
             remembered[key]?.let { it in byId } == true -> LineChoice.Update(requireNotNull(remembered[key]))
             same.size == 1 -> LineChoice.Update(same.single().id)
             same.size > 1 -> LineChoice.Ask(same.map { it.id }.take(4))
-            else -> byFirst[words(line.name).firstOrNull()?.take(1).orEmpty()].orEmpty()
-                .map { it.id to productSimilarity(line.name, it.name) }.filter { it.second >= 0.7 }.sortedByDescending { it.second }.take(3).map { it.first }
+            else -> families[name.first.take(1)].orEmpty().filter { nearFirst(name.first, it.key) }.flatMap { it.value }
+                .map { (item, other) -> item.id to similarity(name, other) }.filter { it.second >= 0.7 }.sortedByDescending { it.second }.take(3).map { it.first }
                 .let { if (it.isEmpty()) LineChoice.Create else LineChoice.Ask(it) }
         }
         line.id to choice
@@ -84,7 +92,7 @@ fun matchLines(lines: List<PurchaseLine>, medicines: List<Medicine>, remembered:
 data class ApplyOptions(val addQuantity: Boolean = true, val spreadBonus: Boolean = false)
 
 fun unitCost(line: PurchaseLine, options: ApplyOptions): BigDecimal? =
-    if (options.spreadBonus) line.netPrice else line.price ?: line.netPrice ?: line.amount?.let { amount -> line.quantity?.takeIf { it > 0 }?.let { amount.divide(BigDecimal(it), 3, java.math.RoundingMode.HALF_UP) } }
+    if (options.spreadBonus) line.netPrice else line.paidPrice ?: line.netPrice
 
 /** The medicine after this purchase. Selling prices, names, categories and everything else the pharmacist wrote stay. */
 fun applyLine(line: PurchaseLine, existing: Medicine?, options: ApplyOptions, category: String = categoryFromName(line.name)): Medicine {

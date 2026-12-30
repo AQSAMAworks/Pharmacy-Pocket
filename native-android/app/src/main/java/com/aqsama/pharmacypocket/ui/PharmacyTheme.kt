@@ -11,7 +11,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -19,9 +22,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import com.aqsama.pharmacypocket.data.ColorTheme
 import com.aqsama.pharmacypocket.data.ThemePreference
 
 private val LightPharmacyColors = lightColorScheme(
@@ -101,6 +110,87 @@ private val DarkPharmacyColors = darkColorScheme(
     inversePrimary = Color(0xFF175D3F),
 )
 
+/** Where a theme's colours sit on the colour wheel. Lightness is never touched, so every theme reads as well as the green one. */
+private class Hues(val accent: Float, val accentStrength: Float, val ground: Float, val groundStrength: Float)
+
+private fun hues(theme: ColorTheme): Hues? = when (theme) {
+    ColorTheme.GREEN, ColorTheme.WALLPAPER -> null
+    ColorTheme.BLUE -> Hues(252f, 1.45f, 252f, 1f)
+    ColorTheme.PURPLE -> Hues(302f, 1.5f, 302f, 0.9f)
+    ColorTheme.ROSE -> Hues(358f, 1.35f, 358f, 0.8f)
+    // Warm paper, green ink. Its accents stay away from amber, which means "soon".
+    ColorTheme.SAND -> Hues(165f, 0.9f, 85f, 2.6f)
+    ColorTheme.GRAPHITE -> Hues(250f, 0f, 250f, 0.35f)
+}
+
+/** The same colour turned to another hue. What a screen can't show loses strength, never lightness. */
+private fun Color.turned(hue: Float, strength: Float): Color {
+    val lab = convert(ColorSpaces.Oklab)
+    val angle = Math.toRadians(hue.toDouble())
+    var chroma = hypot(lab.green, lab.blue) * strength
+    repeat(24) {
+        val made = Color(lab.red, (cos(angle) * chroma).toFloat(), (sin(angle) * chroma).toFloat(), 1f, ColorSpaces.Oklab)
+        val back = made.convert(ColorSpaces.ExtendedSrgb)
+        if (listOf(back.red, back.green, back.blue).all { it in -0.002f..1.002f }) return made.convert(ColorSpaces.Srgb)
+        chroma *= 0.9f
+    }
+    return Color(lab.red, 0f, 0f, 1f, ColorSpaces.Oklab).convert(ColorSpaces.Srgb)
+}
+
+private fun ColorScheme.turned(hues: Hues): ColorScheme {
+    fun a(color: Color) = color.turned(hues.accent, hues.accentStrength)
+    fun g(color: Color) = color.turned(hues.ground, hues.groundStrength)
+    return copy(primary = a(primary), onPrimary = a(onPrimary), primaryContainer = a(primaryContainer), onPrimaryContainer = a(onPrimaryContainer), inversePrimary = a(inversePrimary), surfaceTint = a(surfaceTint),
+        secondary = a(secondary), onSecondary = a(onSecondary), secondaryContainer = a(secondaryContainer), onSecondaryContainer = a(onSecondaryContainer),
+        tertiary = a(tertiary), onTertiary = a(onTertiary), tertiaryContainer = a(tertiaryContainer), onTertiaryContainer = a(onTertiaryContainer),
+        background = g(background), onBackground = g(onBackground), surface = g(surface), onSurface = g(onSurface), surfaceVariant = g(surfaceVariant), onSurfaceVariant = g(onSurfaceVariant),
+        outline = g(outline), outlineVariant = g(outlineVariant), inverseSurface = g(inverseSurface), inverseOnSurface = g(inverseOnSurface),
+        surfaceBright = g(surfaceBright), surfaceDim = g(surfaceDim), surfaceContainerLowest = g(surfaceContainerLowest), surfaceContainerLow = g(surfaceContainerLow), surfaceContainer = g(surfaceContainer),
+        surfaceContainerHigh = g(surfaceContainerHigh), surfaceContainerHighest = g(surfaceContainerHighest))
+}
+
+/** An unlit ground for OLED screens and night shifts. Cards stay just visible on it. */
+private fun ColorScheme.onBlack(): ColorScheme {
+    fun Color.darker(by: Float) = lerp(this, Color.Black, by)
+    return copy(background = Color.Black, surfaceDim = Color.Black, surfaceContainerLowest = Color.Black, surface = surface.darker(0.12f), surfaceContainerLow = surfaceContainerLow.darker(0.4f),
+        surfaceContainer = surfaceContainer.darker(0.1f), surfaceContainerHigh = surfaceContainerHigh.darker(0.08f), surfaceContainerHighest = surfaceContainerHighest.darker(0.05f))
+}
+
+/** The colour of a price on a light card. The deep tone of the panels is as good as black there, and a price has to be found first. */
+private fun lightAccent(theme: ColorTheme): Color? = when (theme) {
+    ColorTheme.GREEN -> Color(0xFF0B6B57)
+    ColorTheme.BLUE -> Color(0xFF1B5AA0)
+    ColorTheme.PURPLE -> Color(0xFF6B3FA6)
+    ColorTheme.ROSE -> Color(0xFF96285F)
+    ColorTheme.SAND -> Color(0xFF2C6A45)
+    ColorTheme.GRAPHITE, ColorTheme.WALLPAPER -> null
+}
+
+private val schemes = java.util.concurrent.ConcurrentHashMap<Triple<ColorTheme, Boolean, Boolean>, ColorScheme>()
+
+internal val wallpaperColorsAvailable: Boolean get() = android.os.Build.VERSION.SDK_INT >= 31
+
+/** Every colour a theme needs. Red and amber keep their meaning in all of them. */
+internal fun pharmacyColors(theme: ColorTheme, dark: Boolean, pureBlack: Boolean = false, context: Context? = null): ColorScheme {
+    if (theme == ColorTheme.WALLPAPER && wallpaperColorsAvailable && context != null) {
+        val base = if (dark) DarkPharmacyColors else LightPharmacyColors
+        val made = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        return made.copy(error = base.error, onError = base.onError, errorContainer = base.errorContainer, onErrorContainer = base.onErrorContainer,
+            // The price panel is a deep colour in both modes.
+            tertiary = if (dark) made.primaryContainer else made.primary, onTertiary = if (dark) made.onPrimaryContainer else made.onPrimary,
+            tertiaryContainer = made.primaryContainer, onTertiaryContainer = made.onPrimaryContainer, inversePrimary = if (dark) made.inversePrimary else made.primaryContainer).let { if (dark && pureBlack) it.onBlack() else it }
+    }
+    return schemes.getOrPut(Triple(theme, dark, pureBlack)) {
+        val base = if (dark) DarkPharmacyColors else LightPharmacyColors
+        val made = (hues(theme)?.let { base.turned(it) } ?: base).let { turned -> lightAccent(theme)?.takeIf { !dark }?.let { turned.copy(primary = it, surfaceTint = it) } ?: turned }
+        if (dark && pureBlack) made.onBlack() else made
+    }
+}
+
+/** The price on the deep panel of a medicine's page. */
+internal val priceInk: Color
+    @Composable get() = if (LocalPharmacyDarkTheme.current) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.inversePrimary
+
 /** Amber: something to look at soon. What can't wait is the error colour, and nothing else is amber. */
 internal val cautionColor: Color
     @Composable get() = if (LocalPharmacyDarkTheme.current) Color(0xFFE9BE72) else Color(0xFF8F5A0B)
@@ -118,6 +208,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 fun PharmacyPocketTheme(
     themePreference: ThemePreference = ThemePreference.SYSTEM,
+    colorTheme: ColorTheme = ColorTheme.GREEN,
+    pureBlack: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -126,6 +218,7 @@ fun PharmacyPocketTheme(
         ThemePreference.LIGHT -> false
         ThemePreference.DARK -> true
     }
+    val context = LocalContext.current
     val view = LocalView.current
     val activity = LocalContext.current.findActivity()
 
@@ -142,7 +235,7 @@ fun PharmacyPocketTheme(
     CompositionLocalProvider(LocalPharmacyDarkTheme provides darkTheme) {
         val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkPharmacyColors else LightPharmacyColors,
+            colorScheme = remember(colorTheme, darkTheme, pureBlack, context) { pharmacyColors(colorTheme, darkTheme, pureBlack, context) },
             typography = remember(rightToLeft) { if (rightToLeft) Typography().mirrored() else Typography() },
             content = content,
         )

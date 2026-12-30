@@ -68,4 +68,96 @@ class MoveMedicinesTest {
             assertEquals(2, from.loadSnapshot().items.size); assertEquals(1, to.loadSnapshot().items.size)
         } finally { from.close(); to.close() }
     }
+
+    private fun sheetRow(quantity: String) = Medicine("import-1", "tablets", "General", "Examplol", "", official = 2000, discounted = 1200, imported = true, importedFields = listOf(
+        ImportedField("column-2", "Qty", quantity, ImportField.QUANTITY, true), ImportedField("column-3", "Pharmacy price", "1200", ImportField.WHOLESALE_PRICE, true)))
+
+    @Test fun aSupplierRowKeepsNotesAndNeverTurnsACostIntoASellingPrice() {
+        val shelf = medicine("a", "Examplol", 1500, 5).copy(note = "Top shelf", description = "Mine", discounted = 1400)
+        val moved = joinMedicine(shelf, sheetRow("10"), "IQD", moved = true, takePrices = true)
+        assertEquals(listOf("Top shelf", "Mine"), listOf(moved.note, moved.description))
+        assertEquals(listOf(2000L, 1400L, 15L), listOf(moved.official, moved.discounted, moved.quantity))
+        assertEquals("1200".toBigDecimal(), moved.purchasePrice)
+        assertEquals("A copy makes no packs", 5L, joinMedicine(shelf, sheetRow("10"), "IQD", moved = false, takePrices = true).quantity)
+    }
+
+    @Test fun aCountThatCameFromASheetIsNotOverwrittenByTheNextOne() {
+        val here = medicine("a", "Examplol").copy(importedFields = sourceDetailFields(sheetRow("10"), "IQD")).withFact(ImportField.QUANTITY, "4")
+        assertEquals(4L, joinMedicine(here, sheetRow("10"), "IQD", moved = false, takePrices = false).quantity)
+        // Another supplier's second column is something else entirely.
+        val other = sheetRow("10").copy(importedFields = listOf(ImportedField("column-2", "Shelf", "B7", ImportField.CUSTOM, false)))
+        val joined = mergeMedicationDetails(here, other, "IQD")
+        assertEquals(4L, joined.quantity); assertEquals("B7", joined.importedFields.single { it.label == "Shelf" }.value)
+    }
+
+    @Test fun restoringEverythingLeavesMovedMedicinesWhereTheyWent() = runBlocking {
+        val from = list(); val to = list()
+        try {
+            from.saveMedicine(medicine("x", "Moved", 100, 3)); from.saveMedicine(medicine("y", "Thrown away"))
+            from.moveMedicines(listOf(MedicineMove("x", null)), to, removeSource = true, takePrices = true); from.moveMedicineToTrash("y")
+            assertEquals(mapOf("x" to true, "y" to false), from.loadTrash().associate { it.medicine.id to it.moved })
+            assertEquals(listOf("Thrown away"), from.restoreAllTrash().items.map { it.name })
+            from.restoreMedicine("x"); assertEquals(0, from.loadTrash().size)
+        } finally { from.close(); to.close() }
+    }
+
+    @Test fun undoRefusesOnceTrashWasEmptied() = runBlocking {
+        val from = list()
+        try {
+            from.saveMedicine(medicine("x", "One")); from.setTrashed(listOf("x"), true); from.emptyTrash()
+            assertThrows(IllegalStateException::class.java) { runBlocking { from.setTrashed(listOf("x"), false) } }
+            Unit
+        } finally { from.close() }
+    }
+
+    @Test fun pricingShowsWhatTheOtherListsAsk() {
+        val fresh = listOf(medicine("n", "Examplol 500 mg tab", null), medicine("m", "Unknown syrup", null))
+        val old = medicine("a", "Examplol 500 mg tab", 1500).copy(createdAt = 10).withFact(ImportField.WHOLESALE_PRICE, "980")
+        val newer = medicine("b", "Examplol 500 mg tab", 1750).copy(createdAt = 20)
+        val near = medicine("c", "Unknown syrop", 9)
+        val found = priceReferences(fresh, listOf("Old" to listOf(old, near), "Second" to listOf(newer)))
+        assertEquals(setOf("n"), found.keys); assertEquals(1750L, found["n"]?.price); assertEquals("Second", found["n"]?.listName)
+    }
+
+    @Test fun oneThrownAwayAfterItCameBackIsNotTakenForAMovedOne() = runBlocking {
+        val from = list(); val to = list()
+        try {
+            from.saveMedicine(medicine("x", "Moved", 100, 3))
+            from.moveMedicines(listOf(MedicineMove("x", null)), to, removeSource = true, takePrices = true)
+            // A backup brings it back without clearing the mark.
+            from.saveMedicine(medicine("x", "Moved", 100, 3)); from.moveMedicineToTrash("x")
+            assertEquals(false, from.loadTrash().single().moved); assertEquals(1, from.restoreAllTrash().items.size)
+        } finally { from.close(); to.close() }
+    }
+
+    /** Every spreadsheet calls its third column "column-3". */
+    @Test fun anotherSheetsColumnWithTheSameNumberErasesNothing() {
+        fun column(number: Int, label: String, value: String, role: ImportField = ImportField.CUSTOM) = ImportedField("column-$number", label, value, role, false)
+        val mine = medicine("a", "Mine").copy(importedFields = listOf(column(3, "Cost", "1500", ImportField.WHOLESALE_PRICE), column(4, "Scientific", "Exampline", ImportField.SCIENTIFIC), column(5, "Shelf", "B2")))
+        val theirs = medicine("b", "Theirs").copy(imported = true, importedFields = listOf(column(3, "Origin", "Italy"), column(4, "Shelf no", "12"), column(5, "Shelf", "C3")))
+        val once = mergeMedicationDetails(mine, theirs, "IQD"); val twice = mergeMedicationDetails(once, theirs, "IQD")
+        for (merged in listOf(once, twice)) {
+            assertEquals("1500".toBigDecimal(), merged.purchasePrice); assertEquals("Exampline", merged.fact(ImportField.SCIENTIFIC))
+            assertEquals(listOf("Italy", "12", "C3"), listOf("Origin", "Shelf no", "Shelf").map { label -> merged.importedFields.single { it.label == label }.value })
+        }
+        val joined = joinMedicine(mine, theirs.copy(imported = false), "IQD", moved = true, takePrices = true)
+        assertEquals("Italy", joined.importedFields.single { it.label == "Origin" }.value); assertEquals("B2", joined.importedFields.single { it.label == "Shelf" }.value)
+        assertEquals("1500".toBigDecimal(), joined.purchasePrice)
+    }
+
+    @Test fun aLongManualListCanBeRestoredFromItsBackup() {
+        val items = List(5_200) { medicine("m$it", "Medicine $it") }
+        val raw = BackupCodec.encode(items, "IQD", PharmacyDefaults.categories)
+        assertEquals(5_200, BackupCodec.parse(raw).medicines.size)
+    }
+
+    /** A whole shelf moves into another: seconds would look like a frozen app. */
+    @Test fun matchingLongListsTakesNoTime() {
+        val brands = List(700) { index -> "${"bcdfghklmnprstvz"[index % 16]}${"aeiou"[index % 5]}${"lmnrst"[index % 6]}${('a' + index % 26)}${('a' + index / 26)}ex" }
+        val there = List(10_000) { medicine("t$it", "${brands[it % 700]} ${it % 90 + 5} mg tab ${it % 3 + 1}*10") }
+        val items = List(3_000) { medicine("i$it", "${brands[it % 700]} ${it % 90 + 500} mg tab") }
+        val start = System.nanoTime(); assertEquals(3_000, matchMedicines(items, there).size)
+        val took = (System.nanoTime() - start) / 1_000_000
+        assertEquals("Took $took ms", true, took < 5_000)
+    }
 }

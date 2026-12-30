@@ -15,9 +15,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.aqsama.pharmacypocket.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** Many medicines on their way to another list. One that is already there is updated instead of appearing twice. */
@@ -31,6 +33,7 @@ internal fun MoveScreen(items: List<Medicine>, sourceName: String, sourceCurrenc
     var takePrices by rememberSaveable { mutableStateOf(!imported) }
     val decisions = rememberSaveable(key, saver = decisionsSaver) { mutableStateMapOf() }
     var sameMoney by rememberSaveable(key) { mutableStateOf(false) }
+    var optionsOpen by rememberSaveable { mutableStateOf(false) }
     var deciding by rememberSaveable { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     val state by produceState<Pair<AppSnapshot, Map<String, LineChoice>>?>(null, key, items) {
@@ -38,7 +41,7 @@ internal fun MoveScreen(items: List<Medicine>, sourceName: String, sourceCurrenc
         val chosen = key ?: return@produceState
         try {
             val there = loadSnapshot(chosen)
-            value = there to withContext(Dispatchers.Default) { matchMedicines(items, there.items) }
+            value = there to withContext(Dispatchers.Default) { matchMedicines(items, there.items, onEach = { ensureActive() }) }
         } catch (cancelled: CancellationException) { throw cancelled } catch (failure: Exception) { problem = failure.message ?: "This list could not be opened." }
     }
     val snapshot = state?.first
@@ -51,11 +54,27 @@ internal fun MoveScreen(items: List<Medicine>, sourceName: String, sourceCurrenc
     val there = items.filter { matched[it.id] is LineChoice.Update }
     val fresh = items.filter { matched[it.id] is LineChoice.Create }
     val otherMoney = snapshot != null && !snapshot.currency.trim().equals(sourceCurrency.trim(), ignoreCase = true)
-    val row: @Composable (Medicine) -> Unit = { item -> MoveRow(item, choices[item.id], byId, sourceCurrency, showCosts, remove, takePrices) { deciding = item.id } }
+    // A supplier's list knows no selling price of ours, and its second price is a cost.
+    fun joined(item: Medicine, targetId: String?): Medicine? = targetId?.let(byId::get)?.let { target -> runCatching { joinMedicine(target, item, sourceCurrency, remove, takePrices) }.getOrNull() } ?: item.takeIf { targetId == null }
+    val row: @Composable (Medicine) -> Unit = { item ->
+        val choice = choices[item.id]
+        val after = remember(item, choice, byId, remove, takePrices) { if (choice is LineChoice.Update || choice == LineChoice.Create) joined(item, (choice as? LineChoice.Update)?.medicineId) else null }
+        MoveRow(item, choice, byId, after, showCosts, { Haptics.selection(view); decisions[item.id] = it }) { deciding = item.id }
+    }
+    // Whole lists move too, so everything that is counted is counted away from the screen.
+    val check by produceState(0 to 0, moves, byId, remove, takePrices) {
+        value = withContext(Dispatchers.Default) {
+            val bySource = items.associateBy { it.id }
+            var unpriced = 0; var losing = 0
+            moves.forEach { move -> ensureActive(); bySource[move.sourceId]?.let { joined(it, move.targetId) }?.let { if (it.official == null) unpriced++; if (losesMoney(it)) losing++ } }
+            unpriced to losing
+        }
+    }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = { ScreenTopBar(if (items.size == 1) "Move 1 medicine" else "Move ${items.size} medicines", onBack) }, bottomBar = {
         Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
             Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 if (open > 0) Text("$open unanswered ${if (open == 1) "medicine stays" else "medicines stay"} in $sourceName.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+                if (snapshot != null) PriceCheck(check.first, if (showCosts) check.second else 0)
                 Button(enabled = !busy && moves.isNotEmpty() && snapshot != null && (!otherMoney || sameMoney), onClick = { Haptics.action(view); key?.let { onMove(it, moves, remove, takePrices) } }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     Text(if (busy) "Saving…" else "${if (remove) "Move" else "Copy"} ${moves.size} to ${lists.firstOrNull { it.key == key }?.name.orEmpty()}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -74,11 +93,9 @@ internal fun MoveScreen(items: List<Medicine>, sourceName: String, sourceCurrenc
                 } }
             }
             item {
-                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        OptionRow("Remove from $sourceName", if (remove) "Packs in stock move with them" else "Copies; stock already there stays as it is", remove) { remove = it }
-                        OptionRow("Take the new selling prices", "Off keeps the prices that list already has", takePrices) { takePrices = it }
-                    }
+                OptionsCard("${if (remove) "Removes them from $sourceName" else "Copies, and $sourceName keeps them"} · ${if (takePrices) "takes the new prices" else "keeps the prices there"}", optionsOpen, { optionsOpen = !optionsOpen }) {
+                    OptionRow("Remove from $sourceName", if (remove) "Packs in stock move with them" else "Copies; stock already there stays as it is", remove) { remove = it }
+                    OptionRow("Take the new selling prices", "Off keeps the prices that list already has", takePrices) { takePrices = it }
                 }
             }
             if (snapshot == null) { item { problem?.let { Text(it, color = MaterialTheme.colorScheme.error) } ?: LinearProgressIndicator(Modifier.fillMaxWidth()) }; return@LazyColumn }
@@ -101,33 +118,27 @@ private fun androidx.compose.foundation.lazy.LazyListScope.moveSection(title: St
 }
 
 @Composable
-private fun MoveRow(item: Medicine, choice: LineChoice?, there: Map<String, Medicine>, currency: String, showCosts: Boolean, remove: Boolean, takePrices: Boolean, onClick: () -> Unit) {
+private fun MoveRow(item: Medicine, choice: LineChoice?, there: Map<String, Medicine>, after: Medicine?, showCosts: Boolean, onDecide: (String) -> Unit, onClick: () -> Unit) {
     val target = (choice as? LineChoice.Update)?.let { there[it.medicineId] }
-    val after = target?.let { runCatching { joinMedicine(it, item, currency, remove, takePrices) }.getOrNull() }
-    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = if (choice is LineChoice.Ask) cautionContainer else MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(item.name, style = MaterialTheme.typography.titleSmall.copy(textDirection = TextDirection.Content), textAlign = nameSide(item.name), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
-                val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-                @Composable fun line(text: String, color: androidx.compose.ui.graphics.Color = quiet) = Text(text, style = MaterialTheme.typography.bodySmall, color = color)
-                when {
-                    choice is LineChoice.Ask -> line("Like “${choice.suggestions.firstNotNullOfOrNull { there[it] }?.name.orEmpty()}”. Same or new?")
-                    choice is LineChoice.Skip -> line("Left out")
-                    target != null && after != null -> {
-                        if (productKey(target.name) != productKey(item.name)) line("Joins “${target.name}”")
-                        fun change(label: String, before: String?, now: String?) = when { now == null -> null; before == null || before == now -> "$label $now"; else -> "$label $before → $now" }
-                        val price = change("Sells", target.official?.let(::formatPrice), after.official?.let(::formatPrice))
-                        if (price == null) line("No selling price yet", cautionColor)
-                        else Text(price, style = MaterialTheme.typography.bodySmall, fontWeight = if (target.official != after.official) FontWeight.Bold else null, color = if (target.official != after.official) MaterialTheme.colorScheme.onSurface else quiet)
-                        if (showCosts) change("Purchase price", target.purchasePrice?.let { formatAmount(it) }, after.purchasePrice?.let { formatAmount(it) })?.let { line(it) }
-                        change("Stock", target.quantity?.toString(), after.quantity?.toString())?.let { line(it) }
-                        change("Expires", target.expiry?.let(::formatMonth), after.expiry?.let(::formatMonth))?.let { line(it) }
-                    }
-                    item.official == null -> line("No selling price yet", cautionColor)
-                    else -> line(listOfNotNull("Sells ${formatPrice(item.official)}", item.quantity?.let { "$it in stock" }).joinToString(" · "))
-                }
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    ReviewRow(item.name, choice is LineChoice.Ask, onClick) {
+        when {
+            choice is LineChoice.Ask -> SameOrNew(choice, there, onDecide)
+            choice is LineChoice.Skip -> Text("Left out", fontSize = 14.sp, color = quiet)
+            after != null -> {
+                if (target != null && productKey(target.name) != productKey(item.name)) Text("Joins “${target.name}”", fontSize = 14.sp, lineHeight = 20.sp, color = quiet)
+                val loss = showCosts && losesMoney(after)
+                if (after.official == null) ChangeLine("Price", null, "None yet", cautionColor)
+                else ChangeLine("Price", target?.official?.let(::formatPrice), formatPrice(after.official), if (loss) MaterialTheme.colorScheme.error else null, note = if (loss) profitNote(after.official, after.purchasePrice) else null, noteColor = MaterialTheme.colorScheme.error)
+                // For one that is already there, only what changes. The rest would be read for nothing.
+                fun changed(before: String?, now: String?) = now != null && (target == null || before != now)
+                if (showCosts) { val before = target?.purchasePrice?.let { formatAmount(it) }; val now = after.purchasePrice?.let { formatAmount(it) }; if (now != null && changed(before, now)) ChangeLine("Purchase", before, now) }
+                val stock = after.quantity?.toString(); if (stock != null && changed(target?.quantity?.toString(), stock)) ChangeLine("In stock", target?.let { (it.quantity ?: 0).toString() }, stock)
+                val expires = after.expiry?.let(::formatMonth); if (expires != null && changed(target?.expiry?.let(::formatMonth), expires)) ChangeLine("Expires", target?.expiry?.let(::formatMonth), expires, if (expiresSoon(after.expiry)) cautionColor else null)
+                if (target != null && target.official != after.official && target.ownStripPrice != null && target.ownStripPrice == after.ownStripPrice) Text("Strip price stays ${formatPrice(target.ownStripPrice)}", fontSize = 14.sp, color = cautionColor)
             }
-            AppIcon(AppSymbol.NEXT, "Choose the medicine", Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
+
+private fun losesMoney(item: Medicine): Boolean = item.official?.let { price -> item.purchasePrice?.let { it > java.math.BigDecimal(price) } } == true

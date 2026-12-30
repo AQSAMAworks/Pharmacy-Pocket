@@ -169,9 +169,9 @@ fields rather than becoming your editable main-list price.
 
 ## Purchase lists
 
-**Purchases** holds supplier invoices apart from the medicine lists: a name, date, supplier, number, printed totals, a note, the original
+**Purchases**, opened from the receipt icon above the medicines or from the side menu, holds supplier invoices apart from the medicine lists: a name, date, supplier, number, printed totals, a note, the original
 photos and one row per item. The usual trip is: photograph the invoice, send the photos to an agent together with the instructions the app
-writes, paste the reply under **Paste a list**, compare what the app flags with the paper, then **Add to medicines**.
+writes, paste the reply under **Paste a list**, compare what the app flags with the paper, then **Add to a list**.
 
 - **Checks.** Each row's quantity × price is compared with its total, and the rows with the printed total and units. A row marked not received
   is left out of stock and out of the sum.
@@ -179,8 +179,11 @@ writes, paste the reply under **Paste a list**, compare what the app flags with 
   quantity is added to stock if wanted. Names and notes stay as they are, and a selling price changes only on a row where a new one is written.
   A purchase in another currency waits for a confirmation. **Undo** takes the whole step back.
 - **A list of its own.** "New list", the first choice when adding, turns the invoice into a medicine list with its name, in the order of the paper. The list
-  shows a link to the invoice and its photos. Price the medicines there, then move them to another list.
-- **Storage.** `SQLite/purchases.db` and a photo folder of its own. Medicine JSON backups don't contain purchases; **Import & export > Purchase lists** writes a ZIP
+  shows a link to the invoice and its photos, with **Set prices** and **Move all** beside it.
+- **Set prices** goes through every medicine without a selling price, one after another with the keyboard open. It shows cost, profit and what the same
+  medicine sells for in your other lists. An empty field skips; every price is saved as soon as it is confirmed.
+- **A list that was deleted** leaves its rows marked on the purchase, which offers to add them again.
+- **Storage.** `SQLite/purchases.db` and a photo folder of its own. Medicine JSON backups don't contain purchases; **Backup & restore > Purchase lists** writes a ZIP
   with every list and photo.
 
 ### Pocket text
@@ -202,7 +205,7 @@ Examplol 500 mg tab 2*10 | 1500 | 980.5 | 12 | 2 | 750 | Example Pharma | 2028-0
 **Select more** in a card's ⋮ menu, or **Select medicines** in Sort and display, then **Move or copy** or **Trash**. A medicine the other list already has is found
 by package code or name and updated: new selling price (optional), purchase price, stock added, and the earlier expiry while older packs remain. Its name, category,
 favourite and notes stay. Near names are asked about. All of them move or none do, the purchases they came from follow, and **Undo** takes it back.
-Works from any single list to a manual list, not from *All manual lists*.
+**Move or copy all** in a list's ⋮ menu takes the whole list. Works from any single list to a manual list, not from *All my lists*.
 
 ## Prices and dates
 
@@ -211,12 +214,20 @@ Works from any single list to a manual list, not from *All manual lists*.
   screen has to. Undo restores the log it had. History starts with the version that introduced it and travels in JSON backups under the optional key `priceLog`.
 - `lists.created_at` is empty for lists made before it existed; the sidebar then shows the day their first medicine was added.
 
+## Reading and themes
+
+- A medicine card is a grid whose places never move: pack price, if asked, strip price; then purchase price, stock, expiry. An empty optional fact leaves its
+  place empty. Long numbers, large text and a photo take two columns, then one.
+- **Settings > Appearance** has six colour themes, the phone's wallpaper colours (Android 12 and later), light or dark, and a black background for dark.
+  The choice is one for all lists. `ThemeContrastTest` holds every theme to 4.5:1 for anything that is read. Category, warning and danger colours don't change.
+- Search also shows what the other lists have, under **In other lists**.
+
 ## Manual lists and selective backups
 
-The redesigned sidebar separates **Manual lists** from **Imported lists**. Use the
-plus button beside Manual lists to create an empty named collection, and the
+The side menu separates **My lists** (made by hand) from **Imported lists**. Use the
+plus button beside My lists to create an empty named collection, and the
 list’s options button to rename it. Existing medicines stay in My medications;
-its database and production upgrade path are preserved. **All manual lists**
+its database and production upgrade path are preserved. **All my lists**
 combines their medicines for searching, favorites and sorting. Cards identify
 the originating list and use its currency. Opening, editing or capturing media
 from this view enters the owning list. Add asks which manual list should receive
@@ -230,9 +241,9 @@ either medicine changes. Manual-to-manual copies retain subcategories, discounts
 and custom fields. Purchase price is an optional decimal field in the manual
 editor and has its own label on cards; it is independent of the selling discount.
 
-Open **Import & export** from the sidebar or Settings. Select any combination
+Open **Backup & restore** from the sidebar or Settings. Select any combination
 of lists, then use each row’s field icon to choose individual medicines. Search,
-All matches and Clear affect the visible search results. **Full library** includes
+All matches and Clear affect the visible search results. **Everything** includes
 all active collections, medicines, photos and category definitions. Android’s
 document picker chooses the export filename and local or cloud storage location.
 

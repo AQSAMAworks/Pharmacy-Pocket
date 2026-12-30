@@ -7,8 +7,13 @@ private val sourceProvenanceKeys = setOf("source-name", "source-currency", "sour
 /** The pharmacist's identity, placement, and prices survive an enrichment merge. */
 fun mergeMedicationDetails(target: Medicine, source: Medicine, sourceCurrency: String): Medicine {
     // What the destination already knows about its own packs is not the source's to replace.
-    val known = target.importedFields.filter { it.key in ownFactKeys && it.value.isNotBlank() }.mapTo(mutableSetOf()) { it.key }
-    val sourceFields = sourceDetailFields(source, sourceCurrency).filterNot { it.key in known }
+    // It is known by its meaning: a stock count that came from a spreadsheet once still sits under that sheet's column.
+    val known = target.importedFields.filter { it.value.isNotBlank() && (it.key in ownFactKeys || it.field in factFields && it.field != ImportField.WHOLESALE_PRICE) }
+    val knownKeys = known.mapTo(hashSetOf()) { it.key }; val knownRoles = known.mapTo(hashSetOf()) { it.field }
+    val there = target.importedFields.associateBy { it.key }
+    val sourceFields = sourceDetailFields(source, sourceCurrency).filterNot { it.field in factFields && it.field in knownRoles }
+        // Column 3 of another sheet is another field, whatever its number says.
+        .map { field -> if (field.key in knownKeys || there[field.key]?.let { sameField(it, field) } == false) field.apart() else field }.distinctBy { it.key }
     val incomingKeys = sourceFields.mapTo(mutableSetOf()) { it.key }
     // Replace provenance as a group: an absent source discount must clear the old one.
     val fields = target.importedFields.filterNot { it.key in sourceProvenanceKeys || it.key in incomingKeys } + sourceFields.map { field ->
@@ -17,9 +22,16 @@ fun mergeMedicationDetails(target: Medicine, source: Medicine, sourceCurrency: S
             placement = existing?.placement ?: field.placement)
     }
     require(fields.size <= SpreadsheetLimits.maxFields) { "Too many fields after merging." }
-    return target.copy(note = source.note, description = source.description, importedFields = fields,
+    return target.copy(note = source.note.ifBlank { target.note }, description = source.description.ifBlank { target.description }, importedFields = fields,
         codes = validateCodes((target.codes + source.codes).distinctBy { it.value }), revision = target.revision + 1)
 }
+
+/** Two lists may use one key for different things. A role settles it; without one, the label does. */
+internal fun sameField(left: ImportedField, right: ImportedField): Boolean =
+    left.key in sourceProvenanceKeys || left.field == right.field && (left.field != ImportField.CUSTOM || normalizeSearch(left.label).trim() == normalizeSearch(right.label).trim())
+
+/** The same field under a key of its own. The next merge from the same sheet finds it again. */
+internal fun ImportedField.apart(): ImportedField = copy(key = "$key:${normalizeSearch(label).trim()}")
 
 fun sourceDetailFields(item: Medicine, currency: String): List<ImportedField> {
     val retainedProvenance = item.importedFields.filter { it.key in sourceProvenanceKeys }

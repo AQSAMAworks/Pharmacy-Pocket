@@ -61,7 +61,7 @@ class LibraryFeaturesLayoutTest {
             PharmacyPocketTheme(ThemePreference.LIGHT) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Box(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
-                        MedicineCard(item.copy(importedFields = fields), categories.last(), false, "IQD", false, true, {}, {}, {}, { null }, 0)
+                        MedicineCard(item.copy(importedFields = fields), categories.last(), false, "IQD", {}, {}, {}, { null }, 0)
                     }
                 }
             }

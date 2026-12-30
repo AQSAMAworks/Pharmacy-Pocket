@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -102,10 +103,21 @@ internal fun MedicineEditorScreen(
         ?: snapshot.categories.firstOrNull { it.id != "all" }?.id
         ?: "syrups"
 
+    /** What the name says it is. Half a word may say something else, so the guess is made anew with every letter. */
+    fun categoryOf(name: String) = categoryFromName(name).takeIf { guess -> guess != "boxes" && snapshot.categories.any { it.id == guess } } ?: fallbackCategory
+
     val editorMedicineId = rememberSaveable(medicineId) { medicineId ?: "med-${UUID.randomUUID()}" }
     val editorCreatedAt = rememberSaveable(medicineId) { existing?.createdAt ?: System.currentTimeMillis() }
     var name by rememberSaveable(medicineId) { mutableStateOf(existing?.name ?: initialName.orEmpty()) }
-    var category by rememberSaveable(medicineId) { mutableStateOf(existing?.category ?: fallbackCategory) }
+    var category by rememberSaveable(medicineId) { mutableStateOf(existing?.category ?: if (initialCategory == null || initialCategory == "all") categoryOf(initialName.orEmpty()) else fallbackCategory) }
+    // Until a category is chosen, a new medicine takes the one its name speaks of.
+    var categoryChosen by rememberSaveable(medicineId) { mutableStateOf(medicineId != null || initialCategory != null && initialCategory != "all") }
+    fun rename(next: String) {
+        name = next
+        if (!categoryChosen) category = categoryOf(next)
+    }
+    val nameFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { if (medicineId == null && initialCapture == null && name.isEmpty()) runCatching { nameFocus.requestFocus() } }
     var subcategory by rememberSaveable(medicineId) { mutableStateOf(subcategoryLabel(existing?.subcategory)) }
     var official by rememberSaveable(medicineId) { mutableStateOf(existing?.official?.toString() ?: "") }
     var discounted by rememberSaveable(medicineId) { mutableStateOf(existing?.discounted?.toString() ?: "") }
@@ -273,7 +285,7 @@ internal fun MedicineEditorScreen(
                     Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Field("Medicine / brand", name, { name = it })
+                    Field("Medicine / brand", name, ::rename, modifier = Modifier.focusRequester(nameFocus))
 
                     if (!imported) {
                         val stripField = importedFields.factField(ImportField.STRIP_PRICE)?.value.orEmpty()
@@ -304,10 +316,10 @@ internal fun MedicineEditorScreen(
                                     SoftChip(
                                         label = item.arabic,
                                         selected = category == item.id,
-                                        accent = colorFromHex(item.color),
+                                        accent = categoryColor(item.color),
                                         onClick = {
                                             Haptics.selection(view)
-                                            category = item.id
+                                            category = item.id; categoryChosen = true
                                         },
                                     )
                                 }
@@ -741,11 +753,12 @@ private fun Field(
     onChange: (String) -> Unit,
     minLines: Int = 1,
     placeholder: String? = null,
+    modifier: Modifier = Modifier,
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         label = { Text(label) },
         placeholder = placeholder?.let { text -> { Text(text) } },
         minLines = minLines,
@@ -827,7 +840,7 @@ internal fun MedicineDetailScreen(
                             Text(item.name, Modifier.fillMaxWidth(), textAlign = nameSide(item.name), color = MaterialTheme.colorScheme.onBackground, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold, style = TextStyle(textDirection = TextDirection.Content))
                             if (item.note.isNotBlank()) Text(item.note, Modifier.fillMaxWidth(), textAlign = nameSide(item.name), fontSize = if (snapshot.largeText) 18.sp else 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, style = TextStyle(textDirection = TextDirection.Content))
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Surface(Modifier.size(9.dp), shape = RoundedCornerShape(50), color = colorFromHex(category.color)) {}
+                                Surface(Modifier.size(9.dp), shape = RoundedCornerShape(50), color = categoryColor(category.color)) {}
                                 Text(listOfNotNull(category.arabic.ifBlank { category.label }, subcategoryLabel(item.subcategory).takeUnless { it == PharmacyDefaults.generalSubcategory }).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -998,49 +1011,40 @@ private fun FullScreenMedicinePhoto(
 /** The number a customer is waiting for. Tapping it changes it. */
 @Composable
 private fun PriceCard(item: Medicine, currency: String, cost: java.math.BigDecimal?, onSavePrice: (suspend (Long) -> Unit)?, onReprice: () -> Unit) {
-    val onDark = MaterialTheme.colorScheme.onTertiary
+    val onDeep = MaterialTheme.colorScheme.onTertiary
     Surface(onClick = onReprice, enabled = onSavePrice != null && item.official != null, shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${if (item.importedFields.any { it.key == "source-name" }) "Your price" else "Pack price"} · $currency", Modifier.weight(1f), color = Color(0xFFA3CFB9), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                if (onSavePrice != null && item.official != null) AppIcon(AppSymbol.EDIT, "Change the price", Modifier.size(20.dp), Color(0xFFA3CFB9))
+                Text("${if (item.importedFields.any { it.key == "source-name" }) "Your price" else "Pack price"} · $currency", Modifier.weight(1f), color = onDeep.copy(alpha = 0.8f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                if (onSavePrice != null && item.official != null) AppIcon(AppSymbol.EDIT, "Change the price", Modifier.size(20.dp), onDeep.copy(alpha = 0.8f))
             }
             if (item.official == null && onSavePrice != null) EmptySellingPrice(currency, onSavePrice, name = item.name, cost = cost, light = true)
-            else Text(formatPrice(item.official), Modifier.fillMaxWidth(), color = Color(0xFFB8F0CB), fontSize = 44.sp, autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 44.sp, stepSize = 1.sp),
+            else Text(formatPrice(item.official), Modifier.fillMaxWidth(), color = priceInk, fontSize = 44.sp, autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 44.sp, stepSize = 1.sp),
                 style = TextStyle(textDirection = TextDirection.Ltr), fontWeight = FontWeight.Black, maxLines = 1)
-            item.discounted?.let { price ->
-                val verify = item.official?.let { price > it } == true
-                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (verify) "Higher than the pack price, check" else "If asked", color = if (verify) Color(0xFFFFB09C) else onDark.copy(alpha = 0.8f), fontSize = 14.sp)
-                    Text(formatPrice(price), color = if (verify) Color(0xFFFFB09C) else Color(0xFFFFE2A2), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, style = TextStyle(textDirection = TextDirection.Ltr))
-                }
-            }
-            item.stripPrice?.let { strip ->
-                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Strip price", color = onDark.copy(alpha = 0.8f), fontSize = 14.sp)
-                    Text(formatPrice(strip), color = Color(0xFFB8F0CB), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, style = TextStyle(textDirection = TextDirection.Ltr))
-                    item.stripsPerPack?.let { Text("$it in a pack", color = onDark.copy(alpha = 0.7f), fontSize = 13.sp) }
-                }
+            val verify = item.discounted?.let { asked -> item.official?.let { asked > it } } == true
+            val strip = item.stripPrice
+            if (item.discounted != null || strip != null) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                item.discounted?.let { DeepFact(if (verify) "Higher than the pack price, check" else "If asked", formatPrice(it), onDeep, Modifier.weight(1f)) }
+                strip?.let { DeepFact("Strip price", formatPrice(it), onDeep, Modifier.weight(1f), item.stripsPerPack?.let { count -> "$count in a pack" }) }
             }
         }
     }
 }
 
 @Composable
+private fun DeepFact(label: String, value: String, color: Color, modifier: Modifier, note: String? = null) = Column(modifier) {
+    Text(label, color = color.copy(alpha = 0.8f), fontSize = 13.sp)
+    Text(value, color = color, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, style = TextStyle(textDirection = TextDirection.Ltr))
+    if (note != null) Text(note, color = color.copy(alpha = 0.8f), fontSize = 13.sp)
+}
+
+@Composable
 private fun StockCard(item: Medicine, currency: String, large: Boolean, costHidden: Boolean, onReveal: () -> Unit, onSetStock: ((Long) -> Unit)?, onEdit: () -> Unit) {
-    val view = LocalView.current
     val cost = item.purchasePrice
     val expiry = item.expiry
     val stock = item.quantity
     InfoCard("Stock and cost") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { InfoValue("In stock", stock?.let(::formatPrice) ?: item.fact(ImportField.QUANTITY).ifBlank { "Not counted" }, large) }
-            if (onSetStock != null) {
-                androidx.compose.material3.FilledTonalIconButton(onClick = { Haptics.selection(view); onSetStock((stock ?: 0) - 1) }, enabled = (stock ?: 0) > 0) { AppIcon(AppSymbol.MINUS, "One less in stock") }
-                Spacer(Modifier.size(6.dp))
-                androidx.compose.material3.FilledTonalIconButton(onClick = { Haptics.selection(view); onSetStock((stock ?: 0) + 1) }) { AppIcon(AppSymbol.ADD, "One more in stock") }
-            }
-        }
+        if (onSetStock != null) StockControls(item, large, onSetStock) else InfoValue("In stock", stock?.let(::formatPrice) ?: item.fact(ImportField.QUANTITY).ifBlank { "Not counted" }, large)
         if (cost != null) Pair2({
             if (costHidden) TextButton(onClick = onReveal, contentPadding = PaddingValues(0.dp)) { AppIcon(AppSymbol.EYE, modifier = Modifier.size(18.dp)); Spacer(Modifier.size(6.dp)); Text("Show purchase price") }
             else InfoValue("Purchase price", "${formatAmount(cost)} $currency", large)

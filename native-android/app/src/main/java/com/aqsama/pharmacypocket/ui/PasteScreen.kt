@@ -39,10 +39,14 @@ internal class PasteModel : ViewModel() {
 
 /** Reads what an agent wrote, shows what it means, and only then saves. */
 @Composable
-internal fun PasteScreen(paste: PasteModel, purchases: PurchasesModel, into: PurchaseList?, lists: List<MedicationList>, selectedKey: String, initialText: String?, busy: Boolean, currencyOf: suspend (String) -> String,
-    onBack: () -> Unit, onSavePurchases: (List<PurchaseDraft>) -> Unit, onSaveMedicines: (MedicineTable, String?, String) -> Unit) {
+internal fun PasteScreen(paste: PasteModel, purchases: PurchasesModel, opened: PurchaseList?, lists: List<MedicationList>, selectedKey: String, initialText: String?, busy: Boolean, currencyOf: suspend (String) -> String,
+    onBack: () -> Unit, onSavePurchases: (List<PurchaseDraft>, PurchaseList?) -> Unit, onSaveMedicines: (MedicineTable, String?, String) -> Unit) {
     val context = LocalContext.current; val view = LocalView.current; val scope = rememberCoroutineScope()
     var destination by rememberSaveable { mutableStateOf<String?>(null) }
+    // Photos that wait for exactly this reply. With one such purchase it is almost certainly the one.
+    val waiting = if (opened != null) emptyList() else purchases.active.filter { it.lines.isEmpty() && it.photos.isNotEmpty() }
+    var attach by rememberSaveable { mutableStateOf<String?>(null) }
+    val into = opened ?: waiting.firstOrNull { it.id == (attach ?: waiting.singleOrNull()?.id) }
     var newName by rememberSaveable { mutableStateOf("") }
     fun read(raw: String) {
         paste.text = raw
@@ -73,10 +77,10 @@ internal fun PasteScreen(paste: PasteModel, purchases: PurchasesModel, into: Pur
                         else Button(onClick = {
                             PocketShare.clipboardText(context)?.let(::read) ?: Toast.makeText(context, "Nothing copied yet", Toast.LENGTH_SHORT).show()
                         }, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { AppIcon(AppSymbol.PASTE); Spacer(Modifier.width(8.dp)); Text("Paste") }
-                    } else if (document.purchases.isNotEmpty()) Button(enabled = !busy, onClick = { Haptics.action(view); onSavePurchases(document.purchases) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    } else if (document.purchases.isNotEmpty()) Button(enabled = !busy, onClick = { Haptics.action(view); onSavePurchases(document.purchases, into) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                         Text(if (document.purchases.size == 1) "Save ${document.purchases.single().list.lines.size} items" else "Save ${document.purchases.size} purchase lists")
                     } else if (table != null) Button(enabled = !busy && (destination != null || newName.ifBlank { table.name }.isNotBlank()), onClick = { Haptics.action(view); onSaveMedicines(table, destination, newName.ifBlank { table.name }.trim()) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                        Text(if (destination == null) "Create list with ${table.rows.size} medicines" else "Merge ${table.rows.size} medicines", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (destination == null) "Create list with ${table.rows.size} medicines" else "Add ${table.rows.size} to ${lists.firstOrNull { it.key == destination }?.name.orEmpty()}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -97,6 +101,15 @@ internal fun PasteScreen(paste: PasteModel, purchases: PurchasesModel, into: Pur
                             Text("Could not read ${document.skipped.size} ${if (document.skipped.size == 1) "value" else "values"}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                             document.skipped.take(8).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface) }
                             if (document.skipped.size > 8) Text("and ${document.skipped.size - 8} more", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if (document.purchases.isNotEmpty() && waiting.isNotEmpty()) item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Which photos is this from?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            waiting.take(6).forEach { list -> SoftChip("${list.name} · ${list.photos.size} ${if (list.photos.size == 1) "photo" else "photos"}", into?.id == list.id) { attach = list.id } }
+                            SoftChip("None of them", into == null) { attach = "none" }
                         }
                     }
                 }
