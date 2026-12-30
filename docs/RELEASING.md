@@ -25,34 +25,34 @@ The version code is the date and the minute of the build, so a later build alway
 release. A preview also gets a page of its own on the releases page; the ten newest `preview-…` ones are kept, and older
 releases of any other name are never touched.
 
-## Before the first release
+## The first release
 
-Nothing native was released yet. `v1.2.0` and `v2.5` were the Expo app, so ask for the first one by its number, `3.0.0`.
-After it, `patch`, `minor`, `major` and `beta` count on by themselves.
+`v1.2.0` and `v2.5` were the Expo app, so the first native release is asked for by its number, `3.0.0`. After it,
+`patch`, `minor`, `major` and `beta` count on by themselves.
 
-**The key.** Android updates an installed app only when the new APK is signed with the same key. If the key that signed
-the Expo production app still exists, reuse it. Compare the certificates first:
+## The release key
+
+Android updates an installed app only when the new APK is signed with a key it trusts, so **losing this key ends updates
+for everyone**. It is kept in three places, and never in the repository:
+
+- the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+  `ANDROID_KEY_PASSWORD`, which only the signing job of a release is handed;
+- the same four names in Doppler, `pharmacy-pocket/dev`, from where they can be read back;
+- `~/pharmacy-pocket-key` on the owner's computer.
+
+`certificate` in `ship.toml` is its public SHA-256. A release is refused when the APK is signed with any other key.
+
+**The key before it.** The Expo app was signed with the debug key of React Native's template, which is public.
+`native-android/signing/lineage` is that key's statement that the release key follows it, and holds no secret. It is
+signed into every release, so that one updates an installed `v1.2.0` or `v2.5` in place and finds its data. The old key
+was left no other right: nothing signed with it can update a phone that has a native release. Until then such a phone
+trusts anyone's APK, which is a reason to update it. Keep the lineage for as long as an Expo app may still be installed.
 
 ```sh
-apksigner verify --print-certs legacy.apk
-keytool -list -v -keystore legacy-release.jks -alias YOUR_ALIAS
+apksigner lineage --in native-android/signing/lineage --print-certs -v
 ```
 
-If it is lost, a new key cannot update an installed Expo app: its users export a JSON backup, uninstall it, install the
-new app and import the backup. Make a new key only then, and let `keytool` ask for the passwords:
-
-```sh
-keytool -genkeypair -v -keystore pharmacy-pocket-release.jks -alias pharmacy-pocket \
-  -keyalg RSA -keysize 4096 -validity 10000
-```
-
-Keep it outside the repository, with a copy off this computer.
-
-1. Add the repository secrets `ANDROID_KEYSTORE_BASE64` (`base64 -w0 pharmacy-pocket-release.jks`),
-   `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
-2. Put the certificate's SHA-256, in small letters without colons, into `ship.toml` as `certificate`. It is public.
-
-A release is refused without the certificate, before anything is built, and when the APK is signed with any other key.
+Preview is another app, so its data moves to the release by export and import.
 
 ## What a release does
 
