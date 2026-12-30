@@ -18,6 +18,22 @@ class LibraryFeaturesTest {
     private fun medicine(id: String = "m", name: String = "Mine") = Medicine(id, "tablets", "General", name, "", official = 1500, discounted = 1200, createdAt = 42)
     private fun snapshot(items: List<Medicine>, categories: List<Category>) = AppSnapshot(items, categories, false, "IQD", ThemePreference.SYSTEM)
 
+    @Test fun mergingKeepsWhatTheDestinationKnowsAboutItsOwnPacks() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val here = medicine("here").withFact(ImportField.STRIP_PRICE, "750").withFact(ImportField.QUANTITY, "5")
+        val there = medicine("there").withFact(ImportField.STRIP_PRICE, "900").withFact(ImportField.QUANTITY, "8").withFact(ImportField.MANUFACTURER, "Wadi")
+        val merged = mergeMedicationDetails(here, there, "IQD")
+        assertEquals(listOf(750L, 5L, "Wadi"), listOf(merged.ownStripPrice, merged.quantity, merged.fact(ImportField.MANUFACTURER)))
+        for (remove in listOf(false, true)) {
+            val from = PharmacyRepository(context, java.util.UUID.randomUUID().toString(), false); val to = PharmacyRepository(context, java.util.UUID.randomUUID().toString(), false)
+            try {
+                from.saveMedicine(there); to.saveMedicine(here)
+                from.transferMedication("there", to, remove, mergeTargetId = "here")
+                assertEquals("Packs join only when they move", if (remove) 13L else 5L, to.loadSnapshot().items.single().quantity)
+            } finally { from.close(); to.close() }
+        }
+    }
+
     @Test fun repeatedMergesReplaceSourceProvenanceAndClearAbsentDiscount() {
         val personal = ImportedField("source-shelf", "Shelf", "A4", ImportField.CUSTOM, true,
             color = "#2f856d", placement = FieldPlacement.FOOTER)

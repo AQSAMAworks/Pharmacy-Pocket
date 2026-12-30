@@ -61,7 +61,7 @@ class LibraryFeaturesLayoutTest {
             PharmacyPocketTheme(ThemePreference.LIGHT) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Box(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
-                        MedicineCard(item.copy(importedFields = fields), categories.last(), false, "IQD", false, true, {}, {}, {}, {}, { null }, 0)
+                        MedicineCard(item.copy(importedFields = fields), categories.last(), false, "IQD", false, true, {}, {}, {}, { null }, 0)
                     }
                 }
             }
@@ -180,7 +180,7 @@ class LibraryFeaturesLayoutTest {
         } }
         val priceLayout = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText("1,000,000").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(priceLayout) }
-        assertFalse("Full detail price must fit at large font scale", priceLayout.single().hasVisualOverflow)
+        assertFalse("Full detail price must fit at large font scale", cutsText(priceLayout.single()))
         compose.onNodeWithText("Edit medicine").assertIsDisplayed().performClick()
         compose.runOnIdle { assertTrue(edited) }
         capture("medication-details")

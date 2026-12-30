@@ -55,7 +55,10 @@ The source code for the obsolete Expo application is no longer required for this
 - Offline SQLite storage
 - Arabic/English normalized search
 - Categories, subcategories, favorites, sorting, and custom category colors
-- Medicine notes, descriptions, prices, dates, barcode/QR data, and package photos
+- Medicine notes, descriptions, barcode/QR data, and package photos
+- Optional pack price, strip price, price if asked, purchase price, quantity, strips per pack, manufacturer, expiry and production dates, batch
+- The day each list and medicine was added, and a dated history of price changes
+- Purchase lists with the photos of the original invoice, and a text format an agent can write from those photos
 - CameraX + ML Kit scanning
 - Trash/restore flow
 - JSON backup/import compatibility
@@ -153,7 +156,8 @@ In an imported medication’s details, open **Transfer**:
   Review the common name and both prices that will be retained. Original/scientific
   names, source prices, notes, description, extra fields, photo and package codes are
   brought in. The destination’s ID, category, favorite and date added stay unchanged.
-  Existing personal custom fields are retained. An imported photo replaces the
+  Existing personal custom fields are retained. Stock, strip price, dates and the other built-in facts
+  the destination already has stay; stock counts are added together when the source moves to Trash. An imported photo replaces the
   destination photo when available; otherwise the existing photo stays. Source notes
   and description replace those destination fields, including empty values. The source
   stays in place by default; optionally move it to Trash after merging.
@@ -162,6 +166,41 @@ Code conflicts or more than 20 combined codes block the operation without modify
 records. Transfers use the existing attached-database transaction for medication,
 photo and source-Trash writes. Original source price text and currency remain in
 fields rather than becoming your editable main-list price.
+
+## Purchase lists
+
+**Purchases** holds supplier invoices apart from the medicine lists: a name, date, supplier, number, printed totals, a note, the original
+photos and one row per item. The usual trip is: photograph the invoice, send the photos to an agent together with the instructions the app
+writes, paste the reply under **Paste a list**, compare what the app flags with the paper, then **Add to medicines**.
+
+- **Checks.** Each row's quantity × price is compared with its total, and the rows with the printed total and units. A row marked not received
+  is left out of stock and out of the sum.
+- **Adding to a list.** Rows are matched to medicines by an earlier answer, by name, or left as a question. Cost, manufacturer, dates and strips are filled in;
+  quantity is added to stock if wanted. Names and notes stay as they are, and a selling price changes only on a row where a new one is written.
+  A purchase in another currency waits for a confirmation. **Undo** takes the whole step back.
+- **Storage.** `SQLite/purchases.db` and a photo folder of its own. Medicine JSON backups don't contain purchases; **Import & export > Purchase lists** writes a ZIP
+  with every list and photo.
+
+### Pocket text
+
+Plain text with a `#pocket purchase` or `#pocket medicines` line, `key: value` lines, then a table separated by `|`. The app writes the
+instructions for an agent itself (`PocketText.agentPrompt` and `medicinesPrompt`). Reading is forgiving: tabs, Markdown tables, chat around the
+block, Arabic column titles and Arabic digits are accepted, unknown columns are kept, and anything that could not be read is reported.
+
+```
+#pocket medicines
+name: Shelf A
+currency: IQD
+item | price | cost | qty | strips | strip price | company | expiry
+Examplol 500 mg tab 2*10 | 1500 | 980.5 | 12 | 2 | 750 | Example Pharma | 2028-05
+```
+
+## Prices and dates
+
+- An empty strip price means the pack's share, rounded up; a written one wins. Nothing here is required, and an empty price never becomes zero.
+- `medicines.price_log` keeps the last 60 changes of the pack, strip, asked and purchase prices. `MedicineDatabase` records them on every write, so no
+  screen has to. Undo restores the log it had. History starts with the version that introduced it and travels in JSON backups under the optional key `priceLog`.
+- `lists.created_at` is empty for lists made before it existed; the sidebar then shows the day their first medicine was added.
 
 ## Manual lists and selective backups
 

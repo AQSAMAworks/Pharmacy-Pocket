@@ -57,7 +57,7 @@ class ImportedFieldsLayoutTest {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.7f), LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Box(Modifier.width(300.dp).verticalScroll(rememberScrollState())) {
                         MedicineCard(item, Category("Pain", "Pain", "ألم", "#758790"), true, "IQD", true, true,
-                            {}, {}, {}, {}, { null }, 0)
+                            {}, {}, {}, { null }, 0)
                     }
                 }
             }
@@ -65,8 +65,7 @@ class ImportedFieldsLayoutTest {
         compose.onNodeWithText("14,500.25").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("9,179.28").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Details-only manufacturer").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Edit دواء").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithContentDescription("Add or replace photo or code for دواء").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Actions for دواء").performScrollTo().assertIsDisplayed()
         capture("imported-card-rtl")
     }
 

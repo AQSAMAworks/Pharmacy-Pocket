@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.geometry.Offset
@@ -93,9 +94,8 @@ class MedicineCardLayoutTest {
         var hasPhoto by mutableStateOf(false)
         val photoResult = CompletableDeferred<ByteArray?>()
         var opens = 0
-        var edits = 0
         var favorites = 0
-        var captures = 0
+        var actions = 0
         val item = Medicine(
             id = "layout", category = "tablets", subcategory = "General",
             name = "thyro ثيروكسين", note = "", official = official,
@@ -114,8 +114,8 @@ class MedicineCardLayoutTest {
                                 item = item.copy(hasPhoto = hasPhoto),
                                 category = Category("tablets", "Tablets & strips", "حبوب", "#758790"),
                                 large = large, currency = "IQD", first = true, last = true,
-                                onOpen = { opens++ }, onEdit = { edits++ },
-                                onFavorite = { favorites++ }, onCamera = { captures++ },
+                                onOpen = { opens++ }, onMore = { actions++ },
+                                onFavorite = { favorites++ },
                                 loadPhoto = { photoResult.await() }, photoVersion = 0,
                             )
                         }
@@ -167,7 +167,7 @@ class MedicineCardLayoutTest {
             node.performScrollTo().assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             assertTrue(node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
-            assertFalse("Price digits must be fully visible", layouts.single().hasVisualOverflow)
+            assertFalse("Price digits must be fully visible", cutsText(layouts.single()))
         }
         if (fontScale >= 2f) return
         compose.onNodeWithText(item.name).performScrollTo()
@@ -188,13 +188,13 @@ class MedicineCardLayoutTest {
             compose.onAllNodesWithContentDescription("Package photo of ${item.name}").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Full image of ${item.name}").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Edit ${item.name}").assertIsDisplayed().performClick()
-        compose.onNodeWithContentDescription("Add or replace photo or code for ${item.name}").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Actions for ${item.name}").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("Add ${item.name} to favorites").assertIsDisplayed().performClick()
         compose.onNodeWithText(item.name).performClick()
+        // Holding the card is the second way to the same actions, and never opens it.
+        compose.onNodeWithText(item.name).performTouchInput { longClick() }
         compose.runOnIdle {
-            assertEquals(1, edits)
-            assertEquals(1, captures)
+            assertEquals(2, actions)
             assertEquals(1, favorites)
             assertEquals(1, opens)
         }

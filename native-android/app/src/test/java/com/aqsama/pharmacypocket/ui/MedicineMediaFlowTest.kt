@@ -120,9 +120,8 @@ class MedicineMediaFlowTest {
                         first = true,
                         last = true,
                         onOpen = {},
-                        onEdit = {},
+                        onMore = {},
                         onFavorite = {},
-                        onCamera = {},
                         loadPhoto = { null },
                         photoVersion = 0,
                     )
@@ -132,8 +131,7 @@ class MedicineMediaFlowTest {
 
         compose.onNodeWithText(mixed.name).assertExists()
         compose.onNodeWithContentDescription("Package photo of ${mixed.name}").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Edit ${mixed.name}").assertExists()
-        compose.onNodeWithContentDescription("Add or replace photo or code for ${mixed.name}").assertExists()
+        compose.onNodeWithContentDescription("Actions for ${mixed.name}").assertExists()
         compose.onNodeWithText("900").assertExists()
     }
 
@@ -278,7 +276,7 @@ class MedicineMediaFlowTest {
                         item = snapshot.items.single { it.id == id },
                         category = snapshot.categories.first { it.id == medicine.category },
                         large = false, currency = snapshot.currency, first = true, last = true,
-                        onOpen = { screen = "detail" }, onEdit = {}, onFavorite = {}, onCamera = {},
+                        onOpen = { screen = "detail" }, onMore = {}, onFavorite = {},
                         loadPhoto = repository::loadPhoto, photoVersion = 1,
                     )
                 }
@@ -311,7 +309,7 @@ class MedicineMediaFlowTest {
                 useUnmergedTree = true,
             ).performTextInput(medicine.name)
             compose.onNode(
-                hasSetTextAction() and hasAnyDescendant(hasText("Official price")),
+                hasSetTextAction() and hasAnyDescendant(hasText("Pack price")),
                 useUnmergedTree = true,
             ).performTextInput(medicine.official.toString())
         }

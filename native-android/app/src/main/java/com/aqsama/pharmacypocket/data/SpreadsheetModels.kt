@@ -11,8 +11,10 @@ enum class ImportField(val label: String, val categoryLevel: Int = 0) {
     WHOLESALE_PRICE("Wholesale price"), NOTE("Notes"), DESCRIPTION("Description"),
     CATEGORY_1("Category · level 1", 1), CATEGORY_2("Category · level 2", 2),
     CATEGORY_3("Category · level 3", 3), CATEGORY_4("Category · level 4", 4),
-    CUSTOM("Custom field"), IGNORE("Skip column");
-    val isPrice get() = this == PHARMACY_PRICE || this == WHOLESALE_PRICE
+    QUANTITY("Quantity"), STRIPS("Strips per pack"), MANUFACTURER("Manufacturer"),
+    EXPIRY("Expiry date"), PRODUCED("Production date"), BATCH("Batch number"),
+    STRIP_PRICE("Strip price"), CUSTOM("Custom field"), IGNORE("Skip column");
+    val isPrice get() = this == PHARMACY_PRICE || this == WHOLESALE_PRICE || this == STRIP_PRICE
 }
 
 enum class PriceFormat(val label: String) { DOT_DECIMAL("1,234.56"), COMMA_DECIMAL("1.234,56") }
@@ -24,7 +26,7 @@ data class SpreadsheetSheet(val name: String, val rows: List<SpreadsheetRow>)
 data class SpreadsheetWorkbook(val sheets: List<SpreadsheetSheet>)
 data class ImportSelection(val sheetIndex: Int = 0, val headerRow: Int = 0, val firstRow: Int = 1, val lastRow: Int = Int.MAX_VALUE)
 data class ImportSource(val workbook: SpreadsheetWorkbook, val selection: ImportSelection, val idPrefix: String, val originalAvailable: Boolean = true)
-data class ImportedList(val id: String, val name: String, val source: String, val mappings: List<ColumnMapping>, val imported: Boolean = true)
+data class ImportedList(val id: String, val name: String, val source: String, val mappings: List<ColumnMapping>, val imported: Boolean = true, val createdAt: Long? = null)
 data class PreparedImport(val medicines: List<Medicine>, val skippedRows: Int, val errors: List<String>, val errorCount: Int)
 
 object SpreadsheetLimits {
@@ -73,7 +75,13 @@ fun suggestMappings(headers: List<String>): List<ColumnMapping> {
             key in listOf("name", "trading name", "trade name", "brand", "brand name", "medicine", "اسم", "الاسم التجاري", "اسم الدواء") -> ImportField.NAME
             key.contains("scientific") || key.contains("generic") || key.contains("العلمي") -> ImportField.SCIENTIFIC
             key in listOf("pharmacy price", "store price", "retail price", "official", "سعر الصيدلية", "سعر البيع") -> ImportField.PHARMACY_PRICE
-            key in listOf("wholesale price", "distributor price", "cost price", "سعر الجملة", "سعر الشراء") -> ImportField.WHOLESALE_PRICE
+            key in listOf("wholesale price", "distributor price", "cost price", "purchase price", "سعر الجملة", "سعر الشراء") -> ImportField.WHOLESALE_PRICE
+            key in listOf("quantity", "qty", "stock", "in stock", "الكمية", "العدد") -> ImportField.QUANTITY
+            key in listOf("strips", "strips per pack", "عدد الاشرطة", "الاشرطة") -> ImportField.STRIPS
+            key in listOf("manufacturer", "company", "الشركة", "الشركة المصنعة", "المصنع") -> ImportField.MANUFACTURER
+            key in listOf("expiry", "expiry date", "expiration", "expiration date", "exp", "تاريخ الانتهاء", "الصلاحية", "النفاذ") -> ImportField.EXPIRY
+            key in listOf("production date", "manufacturing date", "mfg", "mfg date", "تاريخ الانتاج", "تاريخ الاصدار") -> ImportField.PRODUCED
+            key in listOf("batch", "batch number", "lot", "lot number", "رقم الوجبة", "الوجبة") -> ImportField.BATCH
             key in listOf("category", "التصنيف", "الفئة") -> ImportField.CATEGORY_1
             key in listOf("subcategory", "sub category", "التصنيف الفرعي") -> ImportField.CATEGORY_2
             key in listOf("note", "notes", "ملاحظات") -> ImportField.NOTE

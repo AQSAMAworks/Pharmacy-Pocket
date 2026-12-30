@@ -7,6 +7,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -46,6 +48,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -64,10 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aqsama.pharmacypocket.data.Category
-import com.aqsama.pharmacypocket.data.Medicine
-import com.aqsama.pharmacypocket.data.formatAddedDate
-import com.aqsama.pharmacypocket.data.formatPrice
+import com.aqsama.pharmacypocket.data.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -130,7 +130,8 @@ fun SoftChip(
     }
 }
 
-/** Compact medicine card: text measures the card; the photo fills its bounded left rail. */
+/** One glance, one medicine: the name on the left, what it sells for on the right, and the facts worth knowing below. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MedicineCard(
     item: Medicine,
@@ -140,216 +141,73 @@ fun MedicineCard(
     first: Boolean,
     last: Boolean,
     onOpen: () -> Unit,
-    onEdit: () -> Unit,
+    onMore: () -> Unit,
     onFavorite: () -> Unit,
-    onCamera: () -> Unit,
     loadPhoto: suspend (String) -> ByteArray?,
     photoVersion: Int,
     onSavePrice: (suspend (Long) -> Unit)? = null,
+    showCosts: Boolean = true,
 ) {
     var photo by remember(item.id, item.hasPhoto, photoVersion) { mutableStateOf<ImageBitmap?>(null) }
     var photoLoading by remember(item.id, item.hasPhoto, photoVersion) { mutableStateOf(item.hasPhoto) }
     var showFullPhoto by remember(item.id, item.hasPhoto, photoVersion) { mutableStateOf(false) }
     LaunchedEffect(item.id, item.hasPhoto, photoVersion) {
         try {
-            photo = if (item.hasPhoto) {
-                loadPhoto(item.id)?.let { bytes ->
-                    withContext(Dispatchers.Default) {
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                    }
-                }
-            } else {
-                null
-            }
-        } finally {
-            photoLoading = false
-        }
+            photo = if (item.hasPhoto) loadPhoto(item.id)?.let { bytes ->
+                withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
+            } else null
+        } finally { photoLoading = false }
     }
     // Reserve space during loading, but fall back to a full-width card for absent/invalid bytes.
     val showMediaRail = item.hasPhoto && (photoLoading || photo != null)
-
     val shape = RoundedCornerShape(
-        topStart = if (first) 20.dp else 0.dp,
-        topEnd = if (first) 20.dp else 0.dp,
-        bottomStart = if (last) 20.dp else 0.dp,
-        bottomEnd = if (last) 20.dp else 0.dp,
+        topStart = if (first) 20.dp else 4.dp, topEnd = if (first) 20.dp else 4.dp,
+        bottomStart = if (last) 20.dp else 4.dp, bottomEnd = if (last) 20.dp else 4.dp,
     )
     val accent = colorFromHex(category.color)
     val originalDirection = LocalLayoutDirection.current
-    val railWidth = if (large) 96.dp else 88.dp
-    val minCardHeight = if (large) 204.dp else 176.dp
+    val railWidth = if (large) 88.dp else 76.dp
+    val fields = if (showCosts) item.importedFields else item.importedFields.filter { it.field != ImportField.WHOLESALE_PRICE }
+    fun placed(placement: FieldPlacement) = fields.filter { it.placement == placement && (item.imported || it.field !in factFields || placement != FieldPlacement.BODY) }
 
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .clickable(onClick = onOpen),
-        color = tintCategoryColor(category.color, 0.075f),
-        shape = shape,
-        border = BorderStroke(
-            0.5.dp,
-            accent.copy(alpha = if (LocalPharmacyDarkTheme.current) 0.32f else 0.18f),
-        ),
-        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth().clip(shape).combinedClickable(onClick = onOpen, onLongClick = onMore, onLongClickLabel = "More actions"),
+        color = MaterialTheme.colorScheme.surface, shape = shape,
     ) {
         // The media rail is intentionally physical-left, matching package imagery in the
         // visual baseline. Restore the user's layout direction for all textual content.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (photo == null) {
-                            Modifier.drawBehind {
-                                drawRect(
-                                    color = accent,
-                                    size = Size(4.dp.toPx(), size.height),
-                                )
-                            }
-                        } else {
-                            Modifier
-                        },
-                    ),
-            ) {
+            Box(Modifier.fillMaxWidth().then(if (photo == null) Modifier.drawBehind { drawRect(accent.copy(alpha = 0.85f), topLeft = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - 3.dp.toPx() else 0f, 0f), size = Size(3.dp.toPx(), size.height)) } else Modifier)) {
                 // matchParentSize excludes the bitmap's intrinsic dimensions from measurement.
                 // Even a very tall portrait cannot enlarge the card or change it when loading.
                 Box(Modifier.matchParentSize()) {
                     photo?.let { bitmap ->
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = "Package photo of ${item.name}",
-                            modifier = Modifier
-                                .width(railWidth)
-                                .fillMaxHeight()
-                                .clickable(onClickLabel = "View full photo") { showFullPhoto = true },
-                            contentScale = ContentScale.Crop,
-                        )
+                        Image(bitmap, "Package photo of ${item.name}", Modifier.width(railWidth).fillMaxHeight()
+                            .clickable(onClickLabel = "View full photo") { showFullPhoto = true }, contentScale = ContentScale.Crop)
                     }
                 }
-
                 // Apply the physical-left inset before restoring RTL for the content.
                 Box(Modifier.padding(start = if (showMediaRail) railWidth else 0.dp)) {
                     CompositionLocalProvider(LocalLayoutDirection provides originalDirection) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = minCardHeight)
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            ImportedFields(item.importedFields.filter { it.placement == com.aqsama.pharmacypocket.data.FieldPlacement.TOP }, compact = true, large = large)
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Column(
-                                    Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    Text(
-                                        text = item.name,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        maxLines = if (large) 3 else 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontSize = if (large) 25.sp else 20.sp,
-                                        lineHeight = if (large) 30.sp else 24.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Start,
-                                        style = TextStyle(textDirection = TextDirection.Content),
-                                    )
-                                    if (!item.imported && item.importedFields.any { it.key == "source-name" && !it.onCard }) {
-                                        val subtitle = item.importedFields.firstOrNull { it.key == "source-name" }?.value?.takeIf { it.isNotBlank() && it != item.name }
-                                            ?: item.importedFields.firstOrNull { it.field == com.aqsama.pharmacypocket.data.ImportField.SCIENTIFIC && !it.onCard }?.value?.takeIf { it.isNotBlank() && it != item.name }
-                                        subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                    }
-                                    if (!large && item.note.isNotBlank() && item.importedFields.none { it.key == "source-name" }) {
-                                        Text(
-                                            text = item.note,
-                                            modifier = Modifier.fillMaxWidth(),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontSize = 12.sp,
-                                            lineHeight = 17.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Start,
-                                            style = TextStyle(textDirection = TextDirection.Content),
-                                        )
-                                    }
+                        Column(Modifier.fillMaxWidth().defaultMinSize(minHeight = if (large) 104.dp else 88.dp).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            ImportedFields(placed(FieldPlacement.TOP), compact = true, large = large)
+                            CardHeading(item, large, item.displayCurrency ?: currency, showCosts, onSavePrice)
+                            ImportedFields(placed(FieldPlacement.BODY), compact = true, large = large)
+                            ImportedFields(placed(FieldPlacement.FOOTER), compact = true, large = large)
+                            // Beside two buttons there is no room for big type: the facts take their own full row then.
+                            val roomy = LocalDensity.current.fontScale > 1.2f || large
+                            val facts = fields.filter { it.placement == FieldPlacement.BODY && it.onCard }
+                            if (roomy && !item.imported) FactStrip(item, facts, large)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (!roomy && !item.imported) FactStrip(item, facts, large)
+                                    item.listLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 }
-
-                                TextButton(
-                                    onClick = onFavorite,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .semantics {
-                                            contentDescription = if (item.favorite) {
-                                                "Remove ${item.name} from favorites"
-                                            } else {
-                                                "Add ${item.name} to favorites"
-                                            }
-                                        },
-                                    contentPadding = PaddingValues(0.dp),
-                                ) {
-                                    Text(
-                                        if (item.favorite) "★" else "☆",
-                                        fontSize = 21.sp,
-                                        color = if (item.favorite) {
-                                            if (LocalPharmacyDarkTheme.current) Color(0xFFFFD166) else Color(0xFFA87311)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
+                                IconButton(onClick = onFavorite, modifier = Modifier.size(44.dp)) {
+                                    AppIcon(if (item.favorite) AppSymbol.STAR_FILLED else AppSymbol.STAR, if (item.favorite) "Remove ${item.name} from favorites" else "Add ${item.name} to favorites", Modifier.size(20.dp),
+                                        if (item.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                            }
-
-                            val verifyPriceColor = MaterialTheme.colorScheme.error
-                            val normalDiscountColor = if (LocalPharmacyDarkTheme.current) {
-                                Color(0xFFE1B86C)
-                            } else {
-                                Color(0xFFA66C14)
-                            }
-                            val discountColor: (Long) -> Color = { price ->
-                                if (item.official?.let { price > it } == true) verifyPriceColor else normalDiscountColor
-                            }
-
-                            if (!item.imported) MedicineCardPrices(item, item.displayCurrency ?: currency, large, discountColor, onSavePrice)
-                            ImportedFields(item.importedFields.filter { it.placement == com.aqsama.pharmacypocket.data.FieldPlacement.BODY }, compact = true, large = large)
-                            ImportedFields(item.importedFields.filter { it.placement == com.aqsama.pharmacypocket.data.FieldPlacement.FOOTER }, compact = true, large = large)
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    "${item.listLabel?.let { "$it · " }.orEmpty()}${category.label.substringBefore(" · ")}  •  Added ${formatAddedDate(item.createdAt)}",
-                                    modifier = Modifier.weight(1f),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = TextStyle(textDirection = TextDirection.Content),
-                                )
-                                TextButton(
-                                    onClick = onEdit,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .semantics { contentDescription = "Edit ${item.name}" },
-                                    contentPadding = PaddingValues(0.dp),
-                                ) {
-                                    Text("✎", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                TextButton(
-                                    onClick = onCamera,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .semantics { contentDescription = "Add or replace photo or code for ${item.name}" },
-                                    contentPadding = PaddingValues(0.dp),
-                                ) {
-                                    Text("📷", fontSize = 18.sp)
-                                }
+                                IconButton(onClick = onMore, modifier = Modifier.size(44.dp)) { AppIcon(AppSymbol.MORE, "Actions for ${item.name}", Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
                             }
                         }
                     }
@@ -357,9 +215,88 @@ fun MedicineCard(
             }
         }
     }
-    if (showFullPhoto && item.hasPhoto) {
-        photo?.let { bitmap ->
-            MedicineCardPhotoDialog(item.name, bitmap) { showFullPhoto = false }
+    if (showFullPhoto && item.hasPhoto) photo?.let { bitmap -> MedicineCardPhotoDialog(item.name, bitmap) { showFullPhoto = false } }
+}
+
+/** Where a name belongs: the right for Arabic, and for everything when the whole screen runs right to left. */
+@Composable
+internal fun nameSide(text: String): TextAlign =
+    if (LocalLayoutDirection.current == LayoutDirection.Rtl || startsRightToLeft(text)) TextAlign.Right else TextAlign.Left
+
+/** The direction of the first letter that has one. */
+internal fun startsRightToLeft(text: String): Boolean = text.firstNotNullOfOrNull { char -> when (Character.getDirectionality(char)) {
+    Character.DIRECTIONALITY_LEFT_TO_RIGHT -> false; Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> true; else -> null } } ?: false
+
+/** Name and price share a row while both stay readable; an amount too long for that gets the full width. */
+@Composable
+private fun CardHeading(item: Medicine, large: Boolean, currency: String, showCosts: Boolean, onSavePrice: (suspend (Long) -> Unit)?) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val priceSize = if (large) 25.sp else 20.sp
+    val askedSize = if (large) 17.sp else 14.sp
+    fun width(text: String, size: androidx.compose.ui.unit.TextUnit) = measurer.measure(AnnotatedString(text), TextStyle(fontSize = size, fontWeight = FontWeight.ExtraBold), maxLines = 1, softWrap = false).size.width
+    val asked = item.discounted
+    // The second line starts on the same side as the name, whatever language either is in.
+    val side = nameSide(item.name)
+    val verify = asked != null && item.official?.let { asked > it } == true
+    val askedLabel = if (verify) "Verify" else "If asked"
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(end = 8.dp)) {
+        val limit = with(density) { maxWidth.toPx() * if (density.fontScale > 1.3f) 0.4f else 0.56f }
+        val stacked = !item.imported && maxOf(width(formatPrice(item.official), priceSize), asked?.let { width("$askedLabel ${formatPrice(it)}", askedSize) } ?: 0) > limit
+        val name: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(item.name, Modifier.fillMaxWidth(), maxLines = if (large) 4 else 3, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = if (large) 22.sp else 17.sp, lineHeight = if (large) 28.sp else 22.sp, fontWeight = FontWeight.Bold, textAlign = side, style = TextStyle(textDirection = TextDirection.Content))
+                val merged = !item.imported && item.importedFields.any { it.key == "source-name" && !it.onCard }
+                val subtitle = if (merged) item.importedFields.firstOrNull { it.key == "source-name" }?.value?.takeIf { it.isNotBlank() && it != item.name }
+                    ?: item.importedFields.firstOrNull { it.field == ImportField.SCIENTIFIC && !it.onCard }?.value?.takeIf { it.isNotBlank() && it != item.name }
+                else item.note.takeIf { it.isNotBlank() && item.importedFields.none { field -> field.key == "source-name" } }
+                subtitle?.let { Text(it, Modifier.fillMaxWidth(), textAlign = side, fontSize = if (large) 15.sp else 13.sp, lineHeight = if (large) 21.sp else 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = TextDirection.Content)) }
+            }
+        }
+        val price: @Composable (Modifier, Boolean) -> Unit = { modifier, wide ->
+            Column(modifier, horizontalAlignment = if (wide) Alignment.Start else Alignment.End) {
+                if (item.official == null && onSavePrice != null) EmptySellingPrice(currency, onSavePrice, name = item.name, cost = item.purchasePrice.takeIf { showCosts })
+                else Text(formatPrice(item.official), fontSize = priceSize, lineHeight = priceSize * 1.25f, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, style = TextStyle(textDirection = TextDirection.Ltr))
+                if (item.official != null && (item.displayCurrency != null || wide)) Text(currency, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (asked != null) {
+                    val color = if (verify) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    if (wide) { Text(askedLabel, style = MaterialTheme.typography.labelMedium, color = color, modifier = Modifier.padding(top = 4.dp)); Text(formatPrice(asked), fontSize = askedSize, lineHeight = askedSize * 1.3f, fontWeight = FontWeight.Bold, color = color, style = TextStyle(textDirection = TextDirection.Ltr)) }
+                    else Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(askedLabel, fontSize = askedSize * 0.8f, color = color); Text(formatPrice(asked), fontSize = askedSize, fontWeight = FontWeight.Bold, color = color, style = TextStyle(textDirection = TextDirection.Ltr))
+                    }
+                }
+            }
+        }
+        if (item.imported) name(Modifier.fillMaxWidth())
+        else if (stacked) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { name(Modifier.fillMaxWidth()); price(Modifier.fillMaxWidth(), true) }
+        else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { name(Modifier.weight(1f)); price(Modifier, false) }
+    }
+}
+
+/** Cost, stock, strips and dates in one quiet line that wraps. Only what is known takes room. */
+@Composable
+internal fun FactStrip(item: Medicine, fields: List<ImportedField>, large: Boolean) {
+    val shown = fields.filter { it.field in factFields && it.value.isNotBlank() && !(it.field == ImportField.STRIP_PRICE && item.stripsPerPack != null && fields.any { other -> other.field == ImportField.STRIPS }) }
+    if (shown.isEmpty()) return
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        shown.forEach { field ->
+            val expiry = if (field.field == ImportField.EXPIRY) looseMonth(field.value) else null
+            val label = when (field.field) { ImportField.EXPIRY -> if (expiry != null && monthsLeft(expiry) < 0) "Expired" else "Expires"; ImportField.STRIPS -> if (item.stripPrice != null && item.stripsPerPack != null) "${item.stripsPerPack} strips" else "Strips"; else -> factLabel(field.field) }
+            val value = when (field.field) {
+                ImportField.WHOLESALE_PRICE -> item.purchasePrice?.let { formatAmount(it) } ?: field.value
+                ImportField.QUANTITY -> item.quantity?.let(::formatPrice) ?: field.value
+                ImportField.STRIPS -> item.stripPrice?.takeIf { item.stripsPerPack != null }?.let { "${formatPrice(it)} each" } ?: field.value
+                ImportField.STRIP_PRICE -> item.stripPrice?.let(::formatPrice) ?: field.value
+                ImportField.EXPIRY -> expiry?.let(::formatMonth) ?: field.value
+                else -> field.value
+            }
+            val alert = when { expiresNow(expiry) -> MaterialTheme.colorScheme.error; expiresSoon(expiry) -> cautionColor; field.field == ImportField.QUANTITY && item.quantity == 0L -> cautionColor; else -> null }
+            val size = if (large) 15.sp else 12.5.sp
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(label, Modifier.weight(1f, fill = false), fontSize = size, lineHeight = size * 1.35f, color = alert ?: field.color?.let(::colorFromHex) ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(value, fontSize = size, lineHeight = size * 1.35f, fontWeight = FontWeight.SemiBold, color = alert ?: field.color?.let(::colorFromHex) ?: MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false)
+            }
         }
     }
 }
@@ -407,89 +344,5 @@ private fun MedicineCardPhotoDialog(name: String, bitmap: ImageBitmap, onDismiss
                 )
             }
         }
-    }
-}
-
-/** Keep ordinary prices in one row; reflow amounts that cannot fit at a readable size. */
-@Composable
-private fun MedicineCardPrices(item: Medicine, currency: String, large: Boolean, discountColor: (Long) -> Color, onSavePrice: (suspend (Long) -> Unit)?) {
-    val priceLabel = if (item.importedFields.any { it.key == "source-name" }) "YOUR PRICE" else "OFFICIAL"
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val minimumStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-    fun requiredWidth(price: Long?): Int = measurer.measure(
-        text = AnnotatedString(formatPrice(price)),
-        style = minimumStyle,
-        maxLines = 1,
-        softWrap = false,
-    ).size.width
-
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val available = with(density) { maxWidth.toPx() }
-        val gap = with(density) { 12.dp.toPx() }
-        val officialWidth = if (item.discounted == null) available else (available - gap) / 1.82f
-        val discountedWidth = (available - gap) - officialWidth
-        val reflow = requiredWidth(item.official) > officialWidth ||
-            item.discounted?.let { requiredWidth(it) > discountedWidth } == true
-        if (reflow) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                MedicineCardPrice(priceLabel, item.official, currency, large, MaterialTheme.colorScheme.primary,
-                    allowWrap = true, modifier = Modifier.fillMaxWidth(), onSavePrice = onSavePrice)
-                item.discounted?.let { price ->
-                    MedicineCardPrice(if (item.official?.let { price > it } == true) "VERIFY" else "IF ASKED", price, null,
-                        large, discountColor(price), allowWrap = true, modifier = Modifier.fillMaxWidth())
-                }
-            }
-        } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
-                MedicineCardPrice(priceLabel, item.official, currency, large, MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f), onSavePrice = onSavePrice)
-                item.discounted?.let { price ->
-                    MedicineCardPrice(if (item.official?.let { price > it } == true) "VERIFY" else "IF ASKED", price, null,
-                        large, discountColor(price), modifier = Modifier.weight(0.82f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MedicineCardPrice(
-    label: String,
-    price: Long?,
-    currency: String?,
-    large: Boolean,
-    color: Color,
-    allowWrap: Boolean = false,
-    modifier: Modifier = Modifier,
-    onSavePrice: (suspend (Long) -> Unit)? = null,
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(1.dp),
-    ) {
-        Text(
-            text = currency?.let { "$label · $it" } ?: label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.ExtraBold,
-        )
-        if (price == null && onSavePrice != null) {
-            EmptySellingPrice(currency.orEmpty(), onSavePrice)
-        } else Text(
-            text = formatPrice(price),
-            color = color,
-            modifier = Modifier.fillMaxWidth(),
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = if (large) 26.sp else 21.sp,
-            style = TextStyle(textDirection = TextDirection.Ltr),
-            maxLines = if (allowWrap) Int.MAX_VALUE else 1,
-            overflow = TextOverflow.Clip,
-            autoSize = if (allowWrap) null else TextAutoSize.StepBased(
-                minFontSize = 12.sp,
-                maxFontSize = if (large) 26.sp else 21.sp,
-                stepSize = 1.sp,
-            ),
-        )
     }
 }

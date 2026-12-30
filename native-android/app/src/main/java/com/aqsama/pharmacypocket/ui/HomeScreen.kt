@@ -1,74 +1,32 @@
 package com.aqsama.pharmacypocket.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.aqsama.pharmacypocket.data.AppSnapshot
-import com.aqsama.pharmacypocket.data.Medicine
-import com.aqsama.pharmacypocket.data.MedicineFilters
-import com.aqsama.pharmacypocket.data.MedicineSort
-import com.aqsama.pharmacypocket.data.buildSearchIndex
-import com.aqsama.pharmacypocket.data.categoryById
-import com.aqsama.pharmacypocket.data.filterSortedMedicines
-import com.aqsama.pharmacypocket.data.listSubcategories
-import com.aqsama.pharmacypocket.data.sortSearchIndex
-import com.aqsama.pharmacypocket.data.subcategoryKey
-import com.aqsama.pharmacypocket.data.subcategoryLabel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aqsama.pharmacypocket.data.*
 
 private data class MedicineSection(
     val key: String,
@@ -77,8 +35,6 @@ private data class MedicineSection(
     val category: String,
     val count: Int,
 )
-
-private val ToolbarControlHeight = 52.dp
 
 private sealed interface HomeRow {
     val key: String
@@ -105,473 +61,168 @@ private fun buildRows(items: List<Medicine>): List<HomeRow> = buildList {
     }
 }
 
-/** Displays the searchable medicine list with its sticky filters and category controls. */
+/** What narrows the list. Kept above the screen, so the dock can set it from anywhere. */
+@Stable
+internal class HomeState(category: String = "all", subcategory: String? = null, sort: MedicineSort = MedicineSort.DEFAULT, query: String = "", favorites: Boolean = false, attention: Attention? = null, searching: Boolean = false) {
+    var category by mutableStateOf(category)
+    var subcategory by mutableStateOf(subcategory)
+    var sort by mutableStateOf(sort)
+    var query by mutableStateOf(query)
+    var favorites by mutableStateOf(favorites)
+    var attention by mutableStateOf(attention)
+    var searching by mutableStateOf(searching)
+
+    val narrowed: Boolean get() = category != "all" || subcategory != null || query.isNotBlank() || favorites || attention != null
+    fun clear() { category = "all"; subcategory = null; query = ""; searching = false; favorites = false; attention = null }
+    fun show(favorites: Boolean = false, attention: Attention? = null) { clear(); this.favorites = favorites; this.attention = attention }
+
+    companion object {
+        val Saver = listSaver<HomeState, String>(
+            save = { listOf(it.category, it.subcategory ?: "\u0000", it.sort.name, it.query, it.favorites.toString(), it.attention?.name.orEmpty(), it.searching.toString()) },
+            restore = { v -> HomeState(v[0], v[1].takeUnless { it == "\u0000" }, runCatching { MedicineSort.valueOf(v[2]) }.getOrDefault(MedicineSort.DEFAULT), v[3], v[4].toBoolean(), Attention.entries.firstOrNull { it.name == v[5] }, v[6].toBoolean()) },
+        )
+    }
+}
+
+/** The medicine list. Search, categories and adding sit under the thumb; the top only says where you are. */
 @Composable
 internal fun HomeScreen(
     snapshot: AppSnapshot,
-    onSettings: () -> Unit,
-    onAddMedicine: (String, String?) -> Unit,
+    state: HomeState,
+    dock: DockModel,
+    listName: String,
+    imported: Boolean,
+    indexModel: HomeIndexViewModel,
+    onLists: () -> Unit,
     onOpenMedicine: (String) -> Unit,
-    onEditMedicine: (String) -> Unit,
+    onMore: (Medicine) -> Unit,
     onToggleFavorite: (Medicine) -> Unit,
+    onSavePrice: suspend (String, Long) -> Unit,
     onSetLargeText: (Boolean) -> Unit,
-    onQuickCapture: (String) -> Unit,
+    onSetShowCosts: (Boolean) -> Unit,
+    onShare: (List<Medicine>) -> Unit,
+    onAddFromSearch: (String) -> Unit,
+    onPasteList: () -> Unit,
     loadPhoto: suspend (String) -> ByteArray?,
     photoVersions: Map<String, Int>,
-    onLists: () -> Unit = onSettings,
-    listName: String? = null,
-    imported: Boolean = false,
-    onSavePrice: (suspend (String, Long) -> Unit)? = null,
-    indexModel: HomeIndexViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
 ) {
     val view = LocalView.current
     val listState = rememberLazyListState()
-    var category by rememberSaveable { mutableStateOf("all") }
-    var selectedSubcategory by rememberSaveable { mutableStateOf<String?>(null) }
-    var sortName by rememberSaveable { mutableStateOf(MedicineSort.DEFAULT.name) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
     var controlsOpen by rememberSaveable { mutableStateOf(false) }
-    val addCategory = if (category == "all") snapshot.categories.firstOrNull { it.id != "all" }?.id ?: "syrups" else category
-    val sort = runCatching { MedicineSort.valueOf(sortName) }.getOrDefault(MedicineSort.DEFAULT)
-
     val sortedIndexState by indexModel.index.collectAsStateWithLifecycle()
-    LaunchedEffect(snapshot.items, sort) { indexModel.update(snapshot.items, sort) }
+    LaunchedEffect(snapshot.items, state.sort) { indexModel.update(snapshot.items, state.sort) }
     val sortedIndex = sortedIndexState.orEmpty()
-    val subcategories = remember(sortedIndex, category) { listSubcategories(sortedIndex, category) }
+    val subcategories = remember(sortedIndex, state.category) { listSubcategories(sortedIndex, state.category) }
 
-    LaunchedEffect(snapshot.categories, category) {
-        if (category != "all" && snapshot.categories.none { it.id == category }) {
-            category = "all"
-            selectedSubcategory = null
-        }
+    LaunchedEffect(snapshot.categories, state.category) {
+        if (state.category != "all" && snapshot.categories.none { it.id == state.category }) { state.category = "all"; state.subcategory = null }
     }
-    LaunchedEffect(subcategories, selectedSubcategory) {
-        if (sortedIndexState != null && selectedSubcategory != null && subcategories.none { it.key == selectedSubcategory }) {
-            selectedSubcategory = null
-        }
+    LaunchedEffect(subcategories, state.subcategory) {
+        if (sortedIndexState != null && state.subcategory != null && subcategories.none { it.key == state.subcategory }) state.subcategory = null
     }
-
-    val filters = remember(category, selectedSubcategory, favoritesOnly) {
-        MedicineFilters(category, selectedSubcategory, favoritesOnly)
-    }
-    val visible = remember(sortedIndex, filters, query) { filterSortedMedicines(sortedIndex, filters, query) }
-
+    val filters = MedicineFilters(state.category, state.subcategory, state.favorites, state.attention)
+    val visible = remember(sortedIndex, filters, state.query) { filterSortedMedicines(sortedIndex, filters, state.query) }
     val rows = remember(visible) { buildRows(visible) }
-    val categoryCounts = remember(snapshot.items) {
-        buildMap {
-            put("all", snapshot.items.size)
-            snapshot.items.forEach { item ->
-                if (item.category != "all") put(item.category, (get(item.category) ?: 0) + 1)
-            }
-        }
-    }
-    val favoriteCount = remember(snapshot.items) { snapshot.items.count { it.favorite } }
-    val activeCount = (if (favoritesOnly) 1 else 0) +
-        (if (sort != MedicineSort.DEFAULT) 1 else 0) +
-        (if (category != "all") 1 else 0) +
-        (if (selectedSubcategory != null) 1 else 0) +
-        (if (query.isNotBlank()) 1 else 0)
+    val categoryCounts = remember(snapshot.items) { snapshot.items.groupingBy { it.category }.eachCount() + ("all" to snapshot.items.size) }
 
-    val filterKey = "$category|$selectedSubcategory|${sort.name}|$query|$favoritesOnly"
+    val filterKey = "$filters|${state.sort.name}|${state.query}"
     var lastFilterKey by rememberSaveable { mutableStateOf(filterKey) }
     LaunchedEffect(filterKey) {
-        if (filterKey != lastFilterKey) {
-            lastFilterKey = filterKey
-            if (listState.firstVisibleItemIndex > 0) listState.scrollToItem(0)
-        }
+        if (filterKey != lastFilterKey) { lastFilterKey = filterKey; if (listState.firstVisibleItemIndex > 0) listState.scrollToItem(0) }
+    }
+    BackHandler(state.searching || state.narrowed) {
+        if (state.searching || state.query.isNotEmpty()) { state.query = ""; state.searching = false } else state.clear()
     }
 
-    /** Selects a category and clears any subcategory from the previous selection. */
-    fun selectCategory(next: String) {
-        Haptics.selection(view)
-        category = next
-        selectedSubcategory = null
-    }
-
-
-
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+    DockScaffold(dock, state.query, { state.query = it }, state.searching, { state.searching = it },
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.background) {
-                Column(
-                    Modifier
-                        .statusBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        HeaderControl(
-                            symbol = AppSymbol.MENU,
-                            contentDescription = "Lists and settings",
-                            onClick = {
-                                Haptics.action(view)
-                                onLists()
-                            },
-                        )
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = ToolbarControlHeight),
-                            placeholder = { Text("Search medicines…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingIcon = { AppIcon(AppSymbol.SEARCH) },
-                            trailingIcon = {
-                                if (query.isNotEmpty()) {
-                                    TextButton(onClick = {
-                                        Haptics.action(view)
-                                        query = ""
-                                    }) { AppIcon(AppSymbol.CLOSE, "Clear search") }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(17.dp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = {}),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
-                            ),
-                        )
-                        HeaderControl(
-                            symbol = AppSymbol.STAR,
-                            contentDescription = if (favoritesOnly) {
-                                "Favorites filter on, $favoriteCount favorite medicines"
-                            } else {
-                                "Favorites filter off, $favoriteCount favorite medicines"
-                            },
-                            badge = favoriteCount.takeIf { it > 0 },
-                            selected = favoritesOnly,
-                            onClick = {
-                                Haptics.selection(view)
-                                favoritesOnly = !favoritesOnly
-                            },
-                        )
-                        HeaderControl(
-                            symbol = AppSymbol.SETTINGS,
-                            contentDescription = if (activeCount > 0) {
-                                "Tune filters, $activeCount active"
-                            } else {
-                                "Tune filters"
-                            },
-                            badge = activeCount.takeIf { it > 0 },
-                            selected = controlsOpen,
-                            onClick = {
-                                Haptics.action(view)
-                                controlsOpen = !controlsOpen
-                            },
-                        )
-                    }
-
-                }
+            MainTopBar(listName, when {
+                sortedIndexState == null -> "Preparing list…"
+                visible.size != snapshot.items.size -> "${visible.size} of ${snapshot.items.size} medicines"
+                else -> "${visible.size} ${if (visible.size == 1) "medicine" else "medicines"}"
+            }, onLists, dock.attention) {
+                TopToggle(if (state.favorites) AppSymbol.STAR_FILLED else AppSymbol.STAR, if (state.favorites) "Favorites only, on" else "Show favorites only", state.favorites) { state.favorites = !state.favorites }
+                TopToggle(AppSymbol.SETTINGS, "Sort and display", state.sort != MedicineSort.DEFAULT) { controlsOpen = true }
             }
         },
-        bottomBar = {
-            HomeBottomBar(
-                snapshot = snapshot,
-                category = category,
-                categoryCounts = categoryCounts,
-                subcategories = if (imported) emptyList() else subcategories.map { it.key to it.label },
-                selectedSubcategory = selectedSubcategory,
-                onSelectCategory = ::selectCategory,
-                onSelectSubcategory = {
-                    Haptics.selection(view)
-                    selectedSubcategory = it
-                },
-            )
-        },
-        floatingActionButton = {
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallFloatingActionButton(
-                    onClick = {
-                        Haptics.action(view)
-                        onAddMedicine(addCategory, "photo")
-                    },
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.semantics { contentDescription = "Scan code or photograph new medicine" },
-                ) { AppIcon(AppSymbol.CAMERA) }
-                FloatingActionButton(
-                    onClick = {
-                        Haptics.action(view)
-                        onAddMedicine(addCategory, null)
-                    },
-                    modifier = Modifier.semantics { contentDescription = "Add medicine" },
-                ) { AppIcon(AppSymbol.ADD) }
-            }
+        above = {
+            CategoryChips(snapshot, state, categoryCounts, if (imported) emptyList() else subcategories.map { it.key to it.label }, onSelect = { Haptics.selection(view); state.category = it; state.subcategory = null }, onSubcategory = { Haptics.selection(view); state.subcategory = it })
         },
     ) { padding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = padding,
-        ) {
-            item(key = "overview") {
-                Column(
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (listName != null) Text(listName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (sortedIndexState == null) "Preparing list…"
-                        else if (visible.size == snapshot.items.size) "${visible.size} medicines"
-                        else "${visible.size} of ${snapshot.items.size} medicines",
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 15.sp,
-                    )
-
+        // An empty list would forget how far it was scrolled.
+        if (sortedIndexState == null) { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(padding).padding(16.dp)); return@DockScaffold }
+        LazyColumn(Modifier.fillMaxSize(), listState, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
+            state.attention?.let { attention ->
+                item(key = "attention") {
+                    Surface(shape = RoundedCornerShape(16.dp), color = cautionContainer, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Row(Modifier.padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(when (attention) { Attention.NO_PRICE -> "No selling price yet"; Attention.EXPIRING -> "Expired, or expiring within $EXPIRY_SOON_MONTHS months"; Attention.OUT_OF_STOCK -> "Counted, and none left" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                            TextButton(onClick = { state.attention = null }) { Text("Show all") }
+                        }
+                    }
                 }
             }
-
-            if (sortedIndexState == null) {
-                item(key = "preparing") { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
-            } else if (rows.isEmpty()) {
-                item(key = "empty") {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(48.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        AppIcon(if (snapshot.items.isEmpty()) AppSymbol.ADD else AppSymbol.SEARCH)
-                        Text(
-                            if (snapshot.items.isEmpty()) "Your pocket is empty" else "No medicines found",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Text(
-                            if (snapshot.items.isEmpty()) "Add a medicine or import a list."
-                            else "Try another name or category.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            if (rows.isEmpty()) item(key = "empty") {
+                if (snapshot.items.isEmpty()) EmptyNote(AppSymbol.PILL, "Nothing here yet", "Add a medicine with +, paste a list, or add a purchase and its items come here with their cost.") {
+                    androidx.compose.material3.OutlinedButton(onClick = onPasteList, modifier = Modifier.padding(top = 8.dp)) { AppIcon(AppSymbol.PASTE, modifier = Modifier.size(18.dp)); Spacer(Modifier.size(8.dp)); Text("Paste a list") }
+                } else EmptyNote(AppSymbol.SEARCH, "No medicines found", if (state.query.isBlank()) "Nothing matches these filters." else "Nothing matches “${state.query.trim()}”.") {
+                    if (state.category != "all" || state.subcategory != null || state.favorites || state.attention != null) TextButton(onClick = { val query = state.query; val searching = state.searching; state.clear(); state.query = query; state.searching = searching }) { Text(if (state.query.isBlank()) "Clear filters" else "Search the whole list") }
+                    if (state.query.isNotBlank() && !imported) TextButton(onClick = { onAddFromSearch(state.query.trim()) }) { Text("Add “${state.query.trim().take(40)}”") }
                 }
             } else {
-                items(rows, key = { it.key }) { row ->
+                items(rows, key = { it.key }, contentType = { it::class }) { row ->
                     when (row) {
-                        is HomeRow.Header -> SectionBreadcrumb(row.section, snapshot)
-                        is HomeRow.Item -> Box(Modifier.padding(horizontal = 16.dp)) {
+                        is HomeRow.Header -> SectionHeading(row.section, snapshot)
+                        is HomeRow.Item -> Box(Modifier.padding(bottom = 2.dp)) {
                             MedicineCard(
-                                item = row.item,
-                                category = categoryById(row.item.category, snapshot.categories),
-                                large = snapshot.largeText,
-                                currency = snapshot.currency,
-                                first = row.first,
-                                last = row.last,
-                                onOpen = {
-                                    Haptics.action(view)
-                                    onOpenMedicine(row.item.id)
-                                },
-                                onEdit = {
-                                    Haptics.action(view)
-                                    onEditMedicine(row.item.id)
-                                },
-                                onFavorite = {
-                                    Haptics.selection(view)
-                                    onToggleFavorite(row.item)
-                                },
-                                onCamera = { onQuickCapture(row.item.id) },
-                                loadPhoto = loadPhoto,
-                                photoVersion = photoVersions[row.item.id] ?: 0,
-                                onSavePrice = onSavePrice?.let { save -> { price -> save(row.item.id, price) } },
+                                item = row.item, category = categoryById(row.item.category, snapshot.categories), large = snapshot.largeText, currency = snapshot.currency,
+                                first = row.first, last = row.last,
+                                onOpen = { Haptics.action(view); onOpenMedicine(row.item.id) },
+                                onMore = { Haptics.hold(view); onMore(row.item) },
+                                onFavorite = { Haptics.selection(view); onToggleFavorite(row.item) },
+                                loadPhoto = loadPhoto, photoVersion = photoVersions[row.item.id] ?: 0,
+                                onSavePrice = { price -> onSavePrice(row.item.id, price) }, showCosts = snapshot.showCosts,
                             )
                         }
-                    }
-                }
-                item(key = "bottom-spacer") { Spacer(Modifier.size(16.dp)) }
-            }
-        }
-    }
-
-    if (controlsOpen) HomeDisplaySheet(sort, snapshot.largeText, activeCount > 0,
-        onSort = { sortName = it.name; controlsOpen = false; Haptics.selection(view) },
-        onLargeText = onSetLargeText,
-        onReset = { query = ""; category = "all"; selectedSubcategory = null; favoritesOnly = false; sortName = MedicineSort.DEFAULT.name; controlsOpen = false },
-        onDismiss = { controlsOpen = false })
-
-}
-
-/** Renders a header action with its accessibility label and optional count badge. */
-@Composable
-private fun HeaderControl(
-    symbol: AppSymbol,
-    contentDescription: String,
-    badge: Int? = null,
-    selected: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier
-            .size(ToolbarControlHeight)
-            .semantics { this.contentDescription = contentDescription },
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.secondary,
-        border = BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f),
-        ),
-        shadowElevation = 1.dp,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            AppIcon(symbol)
-            if (badge != null && badge > 0) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 3.dp, end = 3.dp)
-                        .heightIn(min = 17.dp)
-                        .widthIn(min = 17.dp),
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Box(
-                        Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            if (badge > 99) "99+" else badge.toString(),
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                        )
                     }
                 }
             }
         }
     }
+
+    if (controlsOpen) HomeDisplaySheet(state.sort, snapshot.largeText, state.narrowed || state.sort != MedicineSort.DEFAULT,
+        onSort = { state.sort = it; controlsOpen = false; Haptics.selection(view) }, onLargeText = onSetLargeText,
+        onReset = { state.clear(); state.sort = MedicineSort.DEFAULT; controlsOpen = false }, onDismiss = { controlsOpen = false },
+        showCosts = snapshot.showCosts, onShowCosts = onSetShowCosts,
+        shareLabel = if (visible.isEmpty()) null else if (visible.size == snapshot.items.size) "Share this list" else "Share these ${visible.size} medicines", onShare = { controlsOpen = false; onShare(visible.map { it }) })
 }
 
-/** Shows the category, subcategory, and medicine count for a list section. */
+/** The run's category and subcategory, with how many it holds. */
 @Composable
-private fun SectionBreadcrumb(section: MedicineSection, snapshot: AppSnapshot) {
-    val selected = categoryById(section.category, snapshot.categories)
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            BreadcrumbChip(selected.arabic, border = colorFromHex(selected.color))
-            Text("/", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-            BreadcrumbChip(section.title, modifier = Modifier.widthIn(max = 190.dp))
-            Text("/", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-            BreadcrumbChip(section.count.toString(), background = MaterialTheme.colorScheme.surfaceVariant)
-        }
+private fun SectionHeading(section: MedicineSection, snapshot: AppSnapshot) {
+    val category = categoryById(section.category, snapshot.categories)
+    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(Modifier.size(9.dp), shape = RoundedCornerShape(50), color = colorFromHex(category.color)) {}
+        Text(listOf(category.arabic, section.title.takeUnless { it == PharmacyDefaults.generalSubcategory }).filterNotNull().distinct().joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+            // Beside its dot, whatever language it is in.
+            textAlign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
+            color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(section.count.toString(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** Renders one label in the section breadcrumb with its optional colors. */
+/** Categories stay where the thumb rests, and step aside while the list is being read. */
 @Composable
-private fun BreadcrumbChip(
-    text: String,
-    modifier: Modifier = Modifier,
-    border: Color = MaterialTheme.colorScheme.outline,
-    background: Color? = null,
-) {
-    Surface(
-        modifier = modifier.heightIn(min = 30.dp),
-        shape = RoundedCornerShape(9.dp),
-        color = background ?: MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, border),
-    ) {
-        Box(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), contentAlignment = Alignment.CenterStart) {
-            Text(text, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+private fun CategoryChips(snapshot: AppSnapshot, state: HomeState, counts: Map<String, Int>, subcategories: List<Pair<String, String>>, onSelect: (String) -> Unit, onSubcategory: (String?) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        // One subcategory is no choice.
+        if (state.category != "all" && subcategories.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SoftChip("All", state.subcategory == null) { onSubcategory(null) }
+            subcategories.forEach { (key, label) -> SoftChip(label, state.subcategory == key) { onSubcategory(key) } }
         }
-    }
-}
-
-/** Keeps category controls scrollable while staying clear of gesture navigation. */
-@Composable
-private fun HomeBottomBar(
-    snapshot: AppSnapshot,
-    category: String,
-    categoryCounts: Map<String, Int>,
-    subcategories: List<Pair<String, String>>,
-    selectedSubcategory: String?,
-    onSelectCategory: (String) -> Unit,
-    onSelectSubcategory: (String?) -> Unit,
-) {
-    var subcategoriesOpen by rememberSaveable { mutableStateOf(false) }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 8.dp, end = 8.dp, bottom = 10.dp),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 10.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    LazyRow(
-                        Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(snapshot.categories, key = { it.id }) { item ->
-                            SoftChip(
-                                label = "${item.arabic}  ${categoryCounts[item.id] ?: 0}",
-                                selected = category == item.id,
-                                accent = if (item.id == "all") null else colorFromHex(item.color),
-                                onClick = { onSelectCategory(item.id) },
-                            )
-                        }
-                    }
-                    if (subcategories.isNotEmpty()) {
-                        androidx.compose.material3.FilledTonalIconToggleButton(
-                            checked = subcategoriesOpen || selectedSubcategory != null,
-                            onCheckedChange = { subcategoriesOpen = !subcategoriesOpen },
-                        ) { AppIcon(if (subcategoriesOpen) AppSymbol.COLLAPSE else AppSymbol.EXPAND, "Subcategories") }
-
-                    }
-                }
-                if (subcategories.isNotEmpty() && subcategoriesOpen) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        SoftChip(
-                            label = "All",
-                            selected = selectedSubcategory == null,
-                            onClick = { onSelectSubcategory(null) },
-                        )
-                        subcategories.forEach { (key, label) ->
-                            SoftChip(
-                                label = label,
-                                selected = selectedSubcategory == key,
-                                onClick = { onSelectSubcategory(key) },
-                            )
-                        }
-                    }
-                }
+        LazyRow(contentPadding = PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(snapshot.categories.sortedBy { it.id != "all" && (counts[it.id] ?: 0) == 0 }, key = { it.id }) { item ->
+                SoftChip("${item.arabic}  ${counts[item.id] ?: 0}", state.category == item.id, if (item.id == "all") null else colorFromHex(item.color)) { onSelect(item.id) }
             }
         }
     }

@@ -23,6 +23,7 @@ data class Medicine(
     val codesSpecified: Boolean = true,
     val imported: Boolean = false,
     val importedFields: List<ImportedField> = emptyList(),
+    val priceLog: List<PriceChange> = emptyList(),
     // View-only aggregate provenance; never persisted or exported.
     val listLabel: String? = null,
     val displayCurrency: String? = null,
@@ -69,6 +70,7 @@ data class AppSnapshot(
     val currency: String,
     val themePreference: ThemePreference,
     val trashCount: Int = 0,
+    val showCosts: Boolean = true,
 )
 
 data class TrashedMedicine(
@@ -82,8 +84,9 @@ enum class MedicineSort(val label: String) {
     NAME_DESC("Z–A"),
     DATE_DESC("Newest"),
     DATE_ASC("Oldest"),
-    PRICE_ASC("Price ↑"),
-    PRICE_DESC("Price ↓"),
+    PRICE_ASC("Price, low to high"),
+    PRICE_DESC("Price, high to low"),
+    PRICE_CHANGED("Price changed lately"),
 }
 
 enum class ImportMode { MERGE, REPLACE }
@@ -234,7 +237,16 @@ data class MedicineFilters(
     val category: String = "all",
     val subcategoryKey: String? = null,
     val favoritesOnly: Boolean = false,
+    val attention: Attention? = null,
 )
+
+/** Medicines that wait for the pharmacist to do something. */
+enum class Attention(val label: String) {
+    NO_PRICE("No price") { override fun matches(item: Medicine) = !item.imported && item.official == null },
+    EXPIRING("Expiring") { override fun matches(item: Medicine) = item.quantity != 0L && expiresSoon(item.expiry) },
+    OUT_OF_STOCK("Out of stock") { override fun matches(item: Medicine) = !item.imported && item.quantity == 0L };
+    abstract fun matches(item: Medicine): Boolean
+}
 
 data class SubcategoryOption(val key: String, val label: String)
 
@@ -287,6 +299,10 @@ fun compareMedicines(left: Medicine, right: Medicine, sort: MedicineSort): Int =
         val price = compareSellingPrices(left, right, true)
         if (price != 0) price else -compareNames(left.name, right.name)
     }
+    MedicineSort.PRICE_CHANGED -> {
+        val changed = (right.priceChangedAt ?: 0L).compareTo(left.priceChangedAt ?: 0L)
+        if (changed != 0) changed else compareNames(left.name, right.name)
+    }
     MedicineSort.DATE_ASC -> {
         val date = (left.createdAt ?: 0L).compareTo(right.createdAt ?: 0L)
         if (date != 0) date else compareNames(left.name, right.name)
@@ -323,13 +339,15 @@ fun filterSortedMedicines(
     filters: MedicineFilters,
     query: String,
 ): List<Medicine> {
-    val needle = normalizeSearch(query.trim())
+    // Words in any order: "calmodine tab" finds "Calmodine 500 mg tab".
+    val words = normalizeSearch(query.trim()).split(Regex("\\s+")).filter { it.isNotEmpty() }
     return sortedIndex.asSequence()
         .filter { entry ->
             (filters.category == "all" || entry.item.category == filters.category) &&
                 (filters.subcategoryKey == null || entry.subcategoryKey == filters.subcategoryKey) &&
                 (!filters.favoritesOnly || entry.item.favorite) &&
-                (needle.isEmpty() || entry.searchText.contains(needle))
+                (filters.attention == null || filters.attention.matches(entry.item)) &&
+                words.all { it in entry.searchText && (it.length > 1 || " $it" in " ${entry.searchText}") }
         }
         .map { it.item }
         .toList()

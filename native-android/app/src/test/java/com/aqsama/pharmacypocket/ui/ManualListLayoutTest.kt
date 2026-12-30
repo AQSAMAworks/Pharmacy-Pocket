@@ -83,7 +83,7 @@ class ManualListLayoutTest {
             compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("Add medicine").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription("Add medicine").performClick()
             compose.onNodeWithText("Medicine / brand").performTextInput("Test stock medicine")
-            compose.onNodeWithText("Official price").performTextInput("1500")
+            compose.onNodeWithText("Pack price").performTextInput("1500")
             compose.onNodeWithText("Purchase price").performScrollTo().performTextInput("950.25")
             compose.onNodeWithText("Save medicine").performClick()
             compose.waitUntil(10000) { runBlocking { stock.loadSnapshot().items.isNotEmpty() } }
@@ -127,7 +127,7 @@ class ManualListLayoutTest {
             compose.onNode(hasText(if (chooseOwner) "Stock" else "My medications") and hasAnyAncestor(isDialog())).performClick()
             compose.waitUntil(10000) { compose.onAllNodesWithText("Medicine / brand").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Medicine / brand").performTextInput("Filtered aggregate medicine")
-            compose.onNodeWithText("Official price").performTextInput("1500")
+            compose.onNodeWithText("Pack price").performTextInput("1500")
             compose.onNodeWithText("Save medicine").performClick()
             val destination = if (chooseOwner) stock else base
             compose.waitUntil(10000) { runBlocking { destination.loadSnapshot().items.isNotEmpty() } }
@@ -167,7 +167,7 @@ class ManualListLayoutTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f), LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Box(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
                     MedicineCard(medicine.copy(importedFields = listOf(cost), listLabel = "Stock", displayCurrency = "USD"), PharmacyDefaults.categories[2],
-                        true, "IQD", false, true, {}, {}, {}, {}, { null }, 0)
+                        true, "IQD", false, true, {}, {}, {}, { null }, 0)
                 }
             }
         } }

@@ -190,11 +190,11 @@ internal fun SpreadsheetImportScreen(
         }
     }
 
-    if (choosingSheet && book != null) AlertDialog(onDismissRequest = { choosingSheet = false }, title = { Text("Choose worksheet") },
+    if (choosingSheet && book != null) PocketDialog(onDismissRequest = { choosingSheet = false }, title = { Text("Choose worksheet") },
         text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) { book.sheets.forEachIndexed { index, sheet ->
             TextButton(onClick = { model.selectSheet(index); choosingSheet = false }) { Text("${sheet.name} · ${sheet.rows.size} rows") }
         } } }, confirmButton = { TextButton(onClick = { choosingSheet = false }) { Text("Close") } })
-    if (choosingHeader && book != null) AlertDialog(onDismissRequest = { choosingHeader = false }, title = { Text("Choose header row") },
+    if (choosingHeader && book != null) PocketDialog(onDismissRequest = { choosingHeader = false }, title = { Text("Choose header row") },
         text = { Column {
             OutlinedTextField(headerInput, { headerInput = it }, label = { Text("Spreadsheet row number") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
             val row = book.sheets[state.sheetIndex].rows.firstOrNull { it.number == headerInput.toIntOrNull() }
@@ -202,7 +202,7 @@ internal fun SpreadsheetImportScreen(
         } }, confirmButton = { TextButton(enabled = book.sheets[state.sheetIndex].rows.any { it.number == headerInput.toIntOrNull() } && !busy, onClick = {
             model.selectHeader(book.sheets[state.sheetIndex].rows.indexOfFirst { it.number == headerInput.toIntOrNull() }); choosingHeader = false
         }) { Text("Use this row") } }, dismissButton = { TextButton(onClick = { choosingHeader = false }) { Text("Cancel") } })
-    if (confirming && prepared != null) AlertDialog(onDismissRequest = { if (!busy) confirming = false }, title = { Text("${if (editList == null) "Create" else "Update"} “${state.name}”?") },
+    if (confirming && prepared != null) PocketDialog(onDismissRequest = { if (!busy) confirming = false }, title = { Text("${if (editList == null) "Create" else "Update"} “${state.name}”?") },
         text = { Text(if (editList == null) "${prepared.medicines.size} items will be added to a separate list. ${prepared.skippedRows} rows with an empty Name are skipped." else "Save these row and column settings. Existing edits, favorites, photos and codes stay with their rows. Excluded active rows move to Trash; rows already in Trash stay there. My medications remains separate.") },
         dismissButton = { TextButton(onClick = { confirming = false }, enabled = !busy) { Text("Cancel") } },
         confirmButton = { TextButton(enabled = ready, onClick = { confirming = false; onImport(state.name, state.source, state.mappings, prepared, model.sourceData(), model::reset) }) { Text(if (editList == null) "Create list" else "Save settings") } })
