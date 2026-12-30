@@ -127,8 +127,9 @@ class AppScreensCaptureTest {
         compose.onAllNodesWithText("Paste a list").onLast().performClick()
         waitFor("Save 6 items"); capture("paste")
         tap("Save 6 items")
-        waitFor("Add 6 to My medications"); capture("purchase")
-        tap("Add 6 to My medications")
+        waitFor("Add 6 items to medicines"); capture("purchase")
+        tap("Add 6 items to medicines"); waitFor("Make a list of 6 items"); capture("apply-new-list")
+        compose.onAllNodesWithText("My medications").onFirst().performClick()
         waitFor("Is it the same medicine?"); capture("apply")
         tap("Add 5 items")
         waitFor("added to My medications"); capture("purchase-added")
@@ -163,5 +164,62 @@ class AppScreensCaptureTest {
         back(); compose.onNodeWithText("Leave without saving?").assertIsDisplayed()
         tap("Keep editing"); tap("Save medicine")
         compose.waitUntil(15_000) { ShadowLooper.idleMainLooper(); runBlocking { base.loadSnapshot().items.single { it.id == "fx-0" }.official == 1750L } }
+    }
+
+    /** The way the owner works: an invoice becomes its own list, gets its prices there, then moves into an older list. */
+    @Test fun anInvoiceBecomesAListThatMovesIntoAnOlderOne() = app { base ->
+        val before = runBlocking { base.loadSnapshot().items.associateBy { it.id } }
+        val calmodine = CaptureFixtures.medicines[0]
+        PocketShare.copy(context, "reply", CaptureFixtures.invoice)
+        tap("Purchases"); compose.waitForIdle()
+        compose.onNodeWithContentDescription("Add purchase").performClick(); compose.waitForIdle()
+        compose.onAllNodesWithText("Paste a list").onLast().performClick()
+        waitFor("Save 6 items"); tap("Save 6 items")
+        waitFor("Add 6 items to medicines"); tap("Add 6 items to medicines")
+        waitFor("Make a list of 6 items"); tap("Make a list of 6 items")
+        waitFor("The invoice of this list"); capture("list-from-invoice")
+        val made = runBlocking { ImportedListStore(context).lists().single() }
+        assertEquals("Rafid Pharma 70412", made.name)
+        val shelf = PharmacyRepository(context, made.id, false)
+        try {
+            val bought = runBlocking { shelf.loadSnapshot().items }
+            assertEquals(6, bought.size)
+            // The new price is typed on the card, as anywhere else.
+            val card = bought.single { it.name == calmodine.name }
+            assertEquals("In the order of the paper", calmodine.name, bought.maxBy { it.createdAt ?: 0 }.name)
+            compose.onAllNodesWithText("Add price").onFirst().performClick(); compose.waitForIdle()
+            compose.onNodeWithTag("selling-price-input").performTextInput("1750"); compose.onNodeWithTag("selling-price-save").performClick()
+            compose.waitUntil(15_000) { ShadowLooper.idleMainLooper(); runBlocking { shelf.loadSnapshot().items.single { it.id == card.id }.official == 1750L } }
+
+            compose.onNodeWithContentDescription("Actions for ${calmodine.name}").performClick(); compose.waitForIdle()
+            tap("Select more"); waitFor("1 selected"); tap("All"); waitFor("6 selected"); capture("selecting")
+            tap("Move or copy"); waitFor("Already there, updated"); capture("move")
+            assertTrue(shown("Sells 1,500 → 1,750")); assertTrue(shown("Stock 0 → 22"))
+            tap("Move 5 to My medications")
+            waitFor("5 moved to My medications"); capture("moved")
+            val after = runBlocking { base.loadSnapshot().items }
+            val updated = after.single { it.id == calmodine.id }
+            assertEquals(1750L, updated.official); assertEquals(22L, updated.quantity); assertEquals("1050".toBigDecimal(), updated.purchasePrice)
+            assertEquals("Two were there already", before.size + 3, after.size)
+            assertEquals(listOf("Ferovit B12 cap *30"), runBlocking { shelf.loadSnapshot().items.map { it.name } })
+            val refs = runBlocking { PurchaseStore(context).lists().single().lines.mapNotNull { it.medicineRef } }
+            assertTrue("Its purchases follow it", "main::${calmodine.id}" in refs)
+            tap("Undo")
+            compose.waitUntil(15_000) { ShadowLooper.idleMainLooper(); runBlocking { shelf.loadSnapshot().items.size == 6 } }
+            val back = runBlocking { base.loadSnapshot().items }
+            assertEquals(before.keys, back.map { it.id }.toSet())
+            assertEquals(calmodine.official, back.single { it.id == calmodine.id }.official)
+            assertTrue(runBlocking { PurchaseStore(context).lists().single().lines.all { it.medicineRef!!.startsWith("${made.id}::") } })
+        } finally { shelf.close() }
+    }
+
+    @Test fun severalMedicinesGoToTrashAndComeBack() = app { base ->
+        compose.onNodeWithContentDescription("Sort and display").performClick(); compose.waitForIdle()
+        compose.onNodeWithText("Select medicines").performScrollTo().performClick(); waitFor("0 selected")
+        tap("Calmodine 500 mg tab 2*10"); tap("Calmodine extra tab *20"); waitFor("2 selected")
+        compose.onAllNodesWithText("Trash").onFirst().performClick(); waitFor("2 moved to Trash")
+        assertEquals(21, runBlocking { base.loadSnapshot().items.size })
+        tap("Undo")
+        compose.waitUntil(15_000) { ShadowLooper.idleMainLooper(); runBlocking { base.loadSnapshot().items.size == 23 } }
     }
 }

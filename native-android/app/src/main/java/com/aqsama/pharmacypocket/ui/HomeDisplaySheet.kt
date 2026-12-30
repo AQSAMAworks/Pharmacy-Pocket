@@ -16,7 +16,7 @@ import com.aqsama.pharmacypocket.data.MedicineSort
 @Composable
 internal fun HomeDisplaySheet(sort: MedicineSort, large: Boolean, canReset: Boolean, onSort: (MedicineSort) -> Unit,
     onLargeText: (Boolean) -> Unit, onReset: () -> Unit, onDismiss: () -> Unit,
-    showCosts: Boolean = true, onShowCosts: ((Boolean) -> Unit)? = null, shareLabel: String? = null, onShare: () -> Unit = {}) {
+    showCosts: Boolean = true, onShowCosts: ((Boolean) -> Unit)? = null, shareLabel: String? = null, onShare: () -> Unit = {}, onSelect: (() -> Unit)? = null) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Sort & display", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp))
@@ -41,6 +41,7 @@ internal fun HomeDisplaySheet(sort: MedicineSort, large: Boolean, canReset: Bool
                     Switch(showCosts, change)
                 }
             }
+            onSelect?.let { SheetRow(AppSymbol.CHECK, "Select medicines", "Move or delete several at once", onClick = it) }
             shareLabel?.let { SheetRow(AppSymbol.SHARE, it, "As text another phone or an agent can read", onClick = onShare) }
             TextButton(onClick = onReset, enabled = canReset, modifier = Modifier.fillMaxWidth()) { Text("Reset filters") }
         }

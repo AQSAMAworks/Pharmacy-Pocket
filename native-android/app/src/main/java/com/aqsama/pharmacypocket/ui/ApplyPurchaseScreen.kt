@@ -26,19 +26,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 
-private val decisionsSaver = listSaver<androidx.compose.runtime.snapshots.SnapshotStateMap<String, String>, String>(
+internal val decisionsSaver = listSaver<androidx.compose.runtime.snapshots.SnapshotStateMap<String, String>, String>(
     save = { map -> map.flatMap { listOf(it.key, it.value) } }, restore = { parts -> mutableStateMapOf<String, String>().apply { parts.chunked(2).forEach { put(it[0], it[1]) } } })
+
+/** Where a purchase goes when it should become a medicine list of its own. */
+internal const val NEW_LIST_KEY = "new"
 
 /** The last look before a purchase becomes stock. What the app is unsure about waits for an answer and is left out until then. */
 @Composable
 internal fun ApplyPurchaseScreen(list: PurchaseList, purchases: List<PurchaseList>, lists: List<MedicationList>, initialKey: String, busy: Boolean, loadSnapshot: suspend (String) -> AppSnapshot,
-    onBack: () -> Unit, onApply: (key: String, plan: ApplyPlan) -> Unit) {
+    onBack: () -> Unit, onApply: (key: String, plan: ApplyPlan, newName: String) -> Unit) {
     val view = LocalView.current
     val manual = lists.filter { !it.imported }
-    var key by rememberSaveable { mutableStateOf(initialKey.takeIf { wanted -> manual.any { it.key == wanted } } ?: MAIN_LIST_KEY) }
+    var key by rememberSaveable { mutableStateOf(initialKey.takeIf { wanted -> manual.any { it.key == wanted } } ?: NEW_LIST_KEY) }
+    var newName by rememberSaveable { mutableStateOf(list.name) }
+    val making = key == NEW_LIST_KEY
     var addQuantity by rememberSaveable { mutableStateOf(true) }
     var spreadBonus by rememberSaveable { mutableStateOf(false) }
-    var showNew by rememberSaveable { mutableStateOf(false) }
+    var showNew by rememberSaveable(key) { mutableStateOf(key == NEW_LIST_KEY) }
     // A decision is a medicine ID, or one of the two words below.
     val decisions = rememberSaveable(key, saver = decisionsSaver) { mutableStateMapOf() }
     val prices = rememberSaveable(key, saver = decisionsSaver) { mutableStateMapOf() }
@@ -69,16 +74,20 @@ internal fun ApplyPurchaseScreen(list: PurchaseList, purchases: List<PurchaseLis
         Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
             Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 if (open > 0) Text("$open unanswered ${if (open == 1) "row stays" else "rows stay"} on the purchase list for later.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
-                Button(enabled = !busy && included > 0 && snapshot != null && (!otherMoney || sameMoney), onClick = { Haptics.action(view); onApply(key, planPurchase(list, choices, snapshot?.items.orEmpty(), options, prices.mapNotNull { (id, price) -> price.toLongOrNull()?.let { id to it } }.toMap())) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Text(if (busy) "Saving…" else "Add $included ${if (included == 1) "item" else "items"}")
+                Button(enabled = !busy && included > 0 && snapshot != null && (!otherMoney || sameMoney) && (!making || newName.isNotBlank()), onClick = { Haptics.action(view); onApply(key, planPurchase(list, choices, snapshot?.items.orEmpty(), options, prices.mapNotNull { (id, price) -> price.toLongOrNull()?.let { id to it } }.toMap()), newName.trim()) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    Text(if (busy) "Saving…" else if (making) "Make a list of $included ${if (included == 1) "item" else "items"}" else "Add $included ${if (included == 1) "item" else "items"}")
                 }
             }
         }
     }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (manual.size > 1) item {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { manual.forEach { target -> SoftChip(target.name, key == target.key) { Haptics.selection(view); key = target.key } } }
+            item {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftChip("New list", making) { Haptics.selection(view); key = NEW_LIST_KEY }
+                    manual.forEach { target -> SoftChip(target.name, key == target.key) { Haptics.selection(view); key = target.key } }
+                }
             }
+            if (making) item { FormField("List name", newName, { newName = it.take(100) }) }
             if (otherMoney) item {
                 Surface(shape = RoundedCornerShape(18.dp), color = cautionContainer) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -89,12 +98,12 @@ internal fun ApplyPurchaseScreen(list: PurchaseList, purchases: List<PurchaseLis
             item {
                 Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        OptionRow("Add to stock", "Quantity and bonus are added to what each medicine has", addQuantity) { addQuantity = it }
+                        OptionRow("Add to stock", if (making) "Quantity and bonus become what each medicine has" else "Quantity and bonus are added to what each medicine has", addQuantity) { addQuantity = it }
                         if (list.waiting.any { (it.bonus ?: 0) > 0 }) OptionRow("Spread the bonus over the cost", "12 for the price of 10 makes each one cheaper", spreadBonus) { spreadBonus = it }
                     }
                 }
             }
-            item { Text("Purchase price, manufacturer, dates and strips are filled in. Your names and notes stay, and so do selling prices unless you change one here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text(if (making) "The items become a medicine list of their own, linked to this invoice and its photos. Set selling prices here or later, then move them to any other list." else "Purchase price, manufacturer, dates and strips are filled in. Your names and notes stay, and so do selling prices unless you change one here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (snapshot == null) { item { problem?.let { Text(it, color = MaterialTheme.colorScheme.error) } ?: LinearProgressIndicator(Modifier.fillMaxWidth()) }; return@LazyColumn }
             section("Is it the same medicine?", ask) { line -> MatchRow(line, choices[line.id], byId, options, question = true, prices[line.id]?.toLongOrNull(), { pricing = line.id }) { deciding = line.id } }
             section("Updates", updates) { line -> MatchRow(line, choices[line.id], byId, options, question = false, prices[line.id]?.toLongOrNull(), { pricing = line.id }) { deciding = line.id } }
@@ -129,7 +138,7 @@ private fun LazyListScope.section(title: String, lines: List<PurchaseLine>, row:
 }
 
 @Composable
-private fun OptionRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun OptionRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.bodyLarge); Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Switch(checked, null)
@@ -191,7 +200,7 @@ private fun MatchRow(line: PurchaseLine, choice: LineChoice?, medicines: Map<Str
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MatchSheet(line: PurchaseLine, medicines: List<Medicine>, suggestions: List<String>, onDismiss: () -> Unit, onDecide: (String) -> Unit) {
+internal fun MatchSheet(line: PurchaseLine, medicines: List<Medicine>, suggestions: List<String>, leaveOut: String = "It stays on the purchase list", showCosts: Boolean = true, onDismiss: () -> Unit, onDecide: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val shown = remember(query, suggestions, medicines) {
         val words = normalizeSearch(query.trim()).split(' ').filter { it.isNotEmpty() }
@@ -205,9 +214,9 @@ private fun MatchSheet(line: PurchaseLine, medicines: List<Medicine>, suggestion
                 Text(listOf(line.company, line.price?.let { "cost ${formatAmount(it)}" }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             item { SheetRow(AppSymbol.ADD, "Add as a new medicine") { onDecide("new") } }
-            item { SheetRow(AppSymbol.CLOSE, "Leave it out", "It stays on the purchase list") { onDecide("skip") } }
+            item { SheetRow(AppSymbol.CLOSE, "Leave it out", leaveOut) { onDecide("skip") } }
             if (shown.isNotEmpty()) item { Text(if (query.isBlank()) "Or it is one of these" else "Choose the medicine", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            items(shown, key = { it.id }) { item -> SheetRow(AppSymbol.PILL, item.name, listOfNotNull(item.purchasePrice?.let { "cost ${formatAmount(it)}" }, item.official?.let { "sells ${formatPrice(it)}" }, item.quantity?.let { "$it in stock" }).joinToString(" · ").ifEmpty { null }) { onDecide(item.id) } }
+            items(shown, key = { it.id }) { item -> SheetRow(AppSymbol.PILL, item.name, listOfNotNull(item.purchasePrice?.takeIf { showCosts }?.let { "cost ${formatAmount(it)}" }, item.official?.let { "sells ${formatPrice(it)}" }, item.quantity?.let { "$it in stock" }).joinToString(" · ").ifEmpty { null }) { onDecide(item.id) } }
             item { OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, placeholder = { Text("Find another medicine") }, leadingIcon = { AppIcon(AppSymbol.SEARCH) }, shape = RoundedCornerShape(16.dp)) }
         }
     }

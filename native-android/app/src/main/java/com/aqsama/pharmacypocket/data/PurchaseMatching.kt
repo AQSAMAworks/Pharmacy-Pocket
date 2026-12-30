@@ -94,15 +94,12 @@ fun applyLine(line: PurchaseLine, existing: Medicine?, options: ApplyOptions, ca
         if (value.isNotBlank() && (replace || item.fact(field).isBlank())) item = item.withFact(field, value)
     }
     val stockBefore = existing?.quantity
-    val expiryBefore = existing?.expiry
     unitCost(line, options)?.let { fact(ImportField.WHOLESALE_PRICE, plainAmount(it)) }
     if (options.addQuantity && line.units > 0) fact(ImportField.QUANTITY, ((stockBefore ?: 0) + line.units).toString())
     line.strips?.takeIf { it > 1 }?.let { fact(ImportField.STRIPS, it.toString(), replace = false) }
     fact(ImportField.MANUFACTURER, line.company, replace = false)
-    // While older packs may still be on the shelf, the date that matters is the one that comes first. Never counted is not the same as none left.
     val expiry = looseMonth(line.expiry)
-    val olderPacks = stockBefore?.let { it > 0 } ?: (expiryBefore != null && monthsLeft(expiryBefore) >= 0)
-    if (expiry != null && !(expiryBefore != null && olderPacks && expiryBefore < expiry)) {
+    if (expiry != null && arrivingDateWins(existing, expiry)) {
         fact(ImportField.EXPIRY, expiry.toString()); fact(ImportField.PRODUCED, line.produced); fact(ImportField.BATCH, line.batch)
     }
     if (item.official == null && line.sellingPrice != null) item = item.copy(official = line.sellingPrice)
@@ -168,6 +165,7 @@ fun priceKeepingMargin(price: Long?, oldCost: BigDecimal?, newCost: BigDecimal?,
 /** Rows are applied one after another: the same item twice on an invoice adds up in one medicine. */
 fun planPurchase(list: PurchaseList, choices: Map<String, LineChoice>, medicines: List<Medicine>, options: ApplyOptions, prices: Map<String, Long> = emptyMap()): ApplyPlan {
     val before = medicines.associateBy { it.id }
+    val start = System.currentTimeMillis()
     val now = linkedMapOf<String, Medicine>()
     val createdByKey = hashMapOf<String, String>(); val created = mutableListOf<String>(); val ofLine = linkedMapOf<String, String>()
     list.lines.filter { it.received && it.appliedAt == null }.forEach { line ->
@@ -175,6 +173,8 @@ fun planPurchase(list: PurchaseList, choices: Map<String, LineChoice>, medicines
         val id = when (val choice = choices[line.id]) { is LineChoice.Update -> choice.medicineId; LineChoice.Create -> createdByKey[key]; else -> return@forEach }
         val current = id?.let { now[it] ?: before[it] }
         val item = applyLine(line, current, options).let { made -> prices[line.id]?.let { made.copy(official = it) } ?: made }
+            // Newest comes first in a list, so a millisecond less for each keeps the order of the paper.
+            .let { made -> if (current == null) made.copy(createdAt = start - created.size) else made }
         if (current == null) { created += item.id; createdByKey[key] = item.id }
         now[item.id] = item; ofLine[line.id] = item.id
     }

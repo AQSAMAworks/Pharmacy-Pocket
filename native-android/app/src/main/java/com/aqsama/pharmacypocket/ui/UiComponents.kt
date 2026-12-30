@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -147,6 +148,8 @@ fun MedicineCard(
     photoVersion: Int,
     onSavePrice: (suspend (Long) -> Unit)? = null,
     showCosts: Boolean = true,
+    /** Null while medicines are not being selected. */
+    selected: Boolean? = null,
 ) {
     var photo by remember(item.id, item.hasPhoto, photoVersion) { mutableStateOf<ImageBitmap?>(null) }
     var photoLoading by remember(item.id, item.hasPhoto, photoVersion) { mutableStateOf(item.hasPhoto) }
@@ -171,8 +174,9 @@ fun MedicineCard(
     fun placed(placement: FieldPlacement) = fields.filter { it.placement == placement && (item.imported || it.field !in factFields || placement != FieldPlacement.BODY) }
 
     Surface(
-        modifier = Modifier.fillMaxWidth().clip(shape).combinedClickable(onClick = onOpen, onLongClick = onMore, onLongClickLabel = "More actions"),
-        color = MaterialTheme.colorScheme.surface, shape = shape,
+        modifier = Modifier.fillMaxWidth().clip(shape).then(if (selected == null) Modifier.combinedClickable(onClick = onOpen, onLongClick = onMore, onLongClickLabel = "More actions")
+            else Modifier.toggleable(selected, role = Role.Checkbox) { onOpen() }),
+        color = if (selected == true) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface, shape = shape,
     ) {
         // The media rail is intentionally physical-left, matching package imagery in the
         // visual baseline. Restore the user's layout direction for all textual content.
@@ -203,11 +207,16 @@ fun MedicineCard(
                                     if (!roomy && !item.imported) FactStrip(item, facts, large)
                                     item.listLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 }
+                                if (selected != null) Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                    Surface(Modifier.size(24.dp), shape = RoundedCornerShape(50), color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        border = if (selected) null else BorderStroke(2.dp, MaterialTheme.colorScheme.outline)) { if (selected) AppIcon(AppSymbol.CHECK, modifier = Modifier.padding(4.dp), tint = MaterialTheme.colorScheme.onPrimary) }
+                                } else {
                                 IconButton(onClick = onFavorite, modifier = Modifier.size(44.dp)) {
                                     AppIcon(if (item.favorite) AppSymbol.STAR_FILLED else AppSymbol.STAR, if (item.favorite) "Remove ${item.name} from favorites" else "Add ${item.name} to favorites", Modifier.size(20.dp),
                                         if (item.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 IconButton(onClick = onMore, modifier = Modifier.size(44.dp)) { AppIcon(AppSymbol.MORE, "Actions for ${item.name}", Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant) }
+                                }
                             }
                         }
                     }
@@ -257,6 +266,7 @@ private fun CardHeading(item: Medicine, large: Boolean, currency: String, showCo
         val price: @Composable (Modifier, Boolean) -> Unit = { modifier, wide ->
             Column(modifier, horizontalAlignment = if (wide) Alignment.Start else Alignment.End) {
                 if (item.official == null && onSavePrice != null) EmptySellingPrice(currency, onSavePrice, name = item.name, cost = item.purchasePrice.takeIf { showCosts })
+                else if (item.official == null && !item.imported) Text("No price", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else Text(formatPrice(item.official), fontSize = priceSize, lineHeight = priceSize * 1.25f, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, style = TextStyle(textDirection = TextDirection.Ltr))
                 if (item.official != null && (item.displayCurrency != null || wide)) Text(currency, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (asked != null) {

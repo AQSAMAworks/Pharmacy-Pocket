@@ -178,6 +178,8 @@ writes, paste the reply under **Paste a list**, compare what the app flags with 
 - **Adding to a list.** Rows are matched to medicines by an earlier answer, by name, or left as a question. Cost, manufacturer, dates and strips are filled in;
   quantity is added to stock if wanted. Names and notes stay as they are, and a selling price changes only on a row where a new one is written.
   A purchase in another currency waits for a confirmation. **Undo** takes the whole step back.
+- **A list of its own.** "New list", the first choice when adding, turns the invoice into a medicine list with its name, in the order of the paper. The list
+  shows a link to the invoice and its photos. Price the medicines there, then move them to another list.
 - **Storage.** `SQLite/purchases.db` and a photo folder of its own. Medicine JSON backups don't contain purchases; **Import & export > Purchase lists** writes a ZIP
   with every list and photo.
 
@@ -194,6 +196,13 @@ currency: IQD
 item | price | cost | qty | strips | strip price | company | expiry
 Examplol 500 mg tab 2*10 | 1500 | 980.5 | 12 | 2 | 750 | Example Pharma | 2028-05
 ```
+
+### Moving several medicines
+
+**Select more** in a card's ⋮ menu, or **Select medicines** in Sort and display, then **Move or copy** or **Trash**. A medicine the other list already has is found
+by package code or name and updated: new selling price (optional), purchase price, stock added, and the earlier expiry while older packs remain. Its name, category,
+favourite and notes stay. Near names are asked about. All of them move or none do, the purchases they came from follow, and **Undo** takes it back.
+Works from any single list to a manual list, not from *All manual lists*.
 
 ## Prices and dates
 

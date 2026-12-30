@@ -324,11 +324,12 @@ internal class MedicineDatabase(context: Context, listId: String? = null) {
     }
 
     /** Takes a batch back: earlier versions return, and medicines the batch created leave without passing through Trash. */
-    fun revertMedicines(previous: List<Medicine>, created: List<String>) {
+    fun revertMedicines(previous: List<Medicine>, created: List<String>, photosAdded: List<String> = emptyList()) {
         val db = open()
         db.beginTransaction()
         try {
             previous.forEach { writeMedicine(db, it, keepLog = true) }
+            photosAdded.forEach { db.delete("medicine_photos", "medicine_id = ?", arrayOf(it)) }
             created.forEach { id ->
                 db.delete("medicines", "id = ?", arrayOf(id))
                 db.delete("medicine_photos", "medicine_id = ?", arrayOf(id))
@@ -536,6 +537,39 @@ internal class MedicineDatabase(context: Context, listId: String? = null) {
                 db.setTransactionSuccessful()
             } finally { db.endTransaction() }
         } finally { db.execSQL("DETACH DATABASE transfer_source") }
+    }
+
+    /** Every item or none. A photo comes along only where there is none yet. */
+    fun moveFrom(source: MedicineDatabase, items: List<Pair<String, Medicine>>, removeSource: Boolean) {
+        val db = open()
+        db.execSQL("ATTACH DATABASE ? AS transfer_source", arrayOf(source.dbFile.absolutePath))
+        try {
+            db.beginTransaction()
+            try {
+                var next = maxSortOrder(db) + 1
+                items.forEach { (sourceId, item) ->
+                    if (writeMedicine(db, item, next)) next += 1
+                    db.execSQL("INSERT OR IGNORE INTO medicine_photos(medicine_id, jpeg) SELECT ?, jpeg FROM transfer_source.medicine_photos WHERE medicine_id = ?", arrayOf(item.id, sourceId))
+                    if (removeSource) {
+                        db.execSQL("UPDATE transfer_source.medicines SET deleted_at = ? WHERE id = ?", arrayOf<Any>(System.currentTimeMillis(), sourceId))
+                        db.execSQL("INSERT OR IGNORE INTO transfer_source.excluded_import_rows(id) VALUES (?)", arrayOf(sourceId))
+                    }
+                }
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        } finally { db.execSQL("DETACH DATABASE transfer_source") }
+    }
+
+    fun setTrashed(ids: List<String>, trashed: Boolean) {
+        val db = open()
+        db.beginTransaction()
+        try {
+            ids.forEach { id ->
+                db.update("medicines", ContentValues().apply { if (trashed) put("deleted_at", System.currentTimeMillis()) else putNull("deleted_at") }, "id = ?", arrayOf(id))
+                if (!trashed) db.delete("excluded_import_rows", "id = ?", arrayOf(id))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 
     private fun writePhoto(db: SQLiteDatabase, id: String, jpeg: ByteArray) {
@@ -796,8 +830,44 @@ class PharmacyRepository(private val context: Context, val listId: String? = nul
         }
     }
 
-    suspend fun revertMedicines(previous: List<Medicine>, created: List<String>): AppSnapshot = withContext(Dispatchers.IO) {
-        mutex.withLock { database.revertMedicines(previous, created); snapshotUnsafe() }
+    suspend fun revertMedicines(previous: List<Medicine>, created: List<String>, photosAdded: List<String> = emptyList()): AppSnapshot = withContext(Dispatchers.IO) {
+        mutex.withLock { database.revertMedicines(previous, created, photosAdded); snapshotUnsafe() }
+    }
+
+    suspend fun setTrashed(ids: List<String>, trashed: Boolean): AppSnapshot = withContext(Dispatchers.IO) {
+        mutex.withLock { database.setTrashed(ids, trashed); snapshotUnsafe() }
+    }
+
+    /** Moves or copies many medicines to a manual list in one step: all of them arrive, or none. */
+    suspend fun moveMedicines(moves: List<MedicineMove>, destination: PharmacyRepository, removeSource: Boolean, takePrices: Boolean): MoveResult = withContext(Dispatchers.IO) {
+        require(listId != destination.listId && !destination.isImportedList) { "Choose another manual list." }
+        transferMutex.withLock { mutex.withLock { destination.mutex.withLock {
+            val sources = database.loadMedicines().associateBy { it.id }
+            val before = destination.database.loadMedicines().associateBy { it.id }
+            val now = before.toMutableMap()
+            val currency = preferences.currency()
+            val written = moves.map { move ->
+                val source = requireNotNull(sources[move.sourceId]) { "One of these medicines was moved or removed. Try again." }
+                val item = if (move.targetId != null) joinMedicine(requireNotNull(now[move.targetId]) { "${source.name}: the medicine it was to join is gone." }, source, currency, removeSource, takePrices)
+                    else source.copy(id = "manual-${java.util.UUID.randomUUID()}", imported = false,
+                        subcategory = if (isImportedList) "General" else source.subcategory, discounted = if (isImportedList) null else source.discounted,
+                        importedFields = if (isImportedList) sourceDetailFields(source, currency) else source.importedFields)
+                fieldsFromJson(fieldsToJson(item.importedFields))
+                now[item.id] = item
+                move.sourceId to item
+            }
+            val owners = hashMapOf<String, String>()
+            now.values.forEach { item -> item.codes.forEach { code -> owners.put(code.value, item.name)?.let { throw IllegalArgumentException("${item.name} and $it have the same package code. Join them, or remove the code from one.") } } }
+            val used = written.mapTo(hashSetOf()) { it.second.category }
+            val current = destination.preferences.categories()
+            val categories = mergeCategoryDefinitions(current, preferences.categories().filter { new -> new.id in used && current.none { it.id == new.id } })
+            require(categories.count { it.id != "all" } <= PharmacyDefaults.maxCategories) { "Too many categories in the destination list." }
+            destination.database.moveFrom(database, written, removeSource)
+            destination.preferences.setCategories(categories)
+            val joined = moves.mapNotNull { it.targetId }.distinct()
+            MoveResult(snapshotUnsafe(), joined.map(before::getValue), written.map { it.second.id }.filter { it !in before },
+                joined.filter { id -> before.getValue(id).hasPhoto.not() && moves.any { it.targetId == id && sources.getValue(it.sourceId).hasPhoto } }, written.associate { it.first to it.second.id })
+        } } }
     }
 
     suspend fun summary(): ListSummary = withContext(Dispatchers.IO) { mutex.withLock { database.summary() } }
@@ -868,7 +938,8 @@ class PharmacyRepository(private val context: Context, val listId: String? = nul
     private companion object { val transferMutex = Mutex() }
 
     suspend fun transferMedication(id: String, destination: PharmacyRepository, removeSource: Boolean,
-        commonName: String? = null, price: Long? = null, category: String? = null, mergeTargetId: String? = null, priceSpecified: Boolean = false): AppSnapshot = withContext(Dispatchers.IO) {
+        commonName: String? = null, price: Long? = null, category: String? = null, mergeTargetId: String? = null, priceSpecified: Boolean = false,
+        newId: String = "manual-${java.util.UUID.randomUUID()}"): AppSnapshot = withContext(Dispatchers.IO) {
         require(listId != destination.listId) { "Choose a different destination list." }
         transferMutex.withLock { mutex.withLock { destination.mutex.withLock {
             val source = database.loadMedicines().firstOrNull { it.id == id } ?: error("This medicine is no longer available.")
@@ -886,7 +957,7 @@ class PharmacyRepository(private val context: Context, val listId: String? = nul
                 require(name.isNotEmpty() && name.length <= SpreadsheetLimits.maxCellLength)
                 val chosenPrice = if (!destination.isImportedList) if (priceSpecified || price != null) price else source.official else source.official
                 require(chosenPrice == null || chosenPrice in 0..9_007_199_254_740_991L)
-                source.copy(id = "manual-${java.util.UUID.randomUUID()}", name = name,
+                source.copy(id = newId, name = name,
                     category = if (!destination.isImportedList) category ?: source.category else source.category,
                     subcategory = if (!destination.isImportedList && isImportedList) "General" else source.subcategory,
                     official = chosenPrice, discounted = if (!destination.isImportedList && isImportedList) null else source.discounted,

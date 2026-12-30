@@ -105,6 +105,21 @@ class PurchaseStore(context: Context) {
         }
     }
 
+    /** Purchases follow a medicine that moved to another list. Returns which rows changed and what they pointed at. */
+    suspend fun followMedicines(refs: Map<String, String>): Map<String, String> = change { db ->
+        val changed = hashMapOf<String, String>()
+        read(db).forEach { list ->
+            if (list.lines.any { it.medicineRef in refs }) write(db, list.copy(lines = list.lines.map { line ->
+                refs[line.medicineRef]?.let { changed[line.id] = requireNotNull(line.medicineRef); line.copy(medicineRef = it) } ?: line
+            }))
+        }
+        changed
+    }
+
+    suspend fun pointRowsAt(refs: Map<String, String>) = change { db ->
+        read(db).forEach { list -> if (list.lines.any { it.id in refs }) write(db, list.copy(lines = list.lines.map { line -> refs[line.id]?.let { line.copy(medicineRef = it) } ?: line })) }
+    }
+
     suspend fun setDeleted(id: String, deleted: Boolean) = change { db ->
         db.update("lists", ContentValues().apply { if (deleted) put("deleted_at", System.currentTimeMillis()) else putNull("deleted_at") }, "id = ?", arrayOf(id)); Unit
     }

@@ -125,7 +125,9 @@ private val DockItemHeight = 56.dp
 @Composable
 internal fun DockScaffold(
     dock: DockModel, query: String, onQuery: (String) -> Unit, searching: Boolean, onSearching: (Boolean) -> Unit,
-    topBar: @Composable () -> Unit, above: (@Composable () -> Unit)? = null, content: @Composable (PaddingValues) -> Unit,
+    topBar: @Composable () -> Unit, above: (@Composable () -> Unit)? = null,
+    /** Takes the place of the tabs while several medicines are selected. */
+    actions: (@Composable RowScope.() -> Unit)? = null, content: @Composable (PaddingValues) -> Unit,
 ) {
     val peek = remember { PeekState() }
     var aboveVisible by remember { mutableStateOf(true) }
@@ -142,14 +144,14 @@ internal fun DockScaffold(
     Box(Modifier.fillMaxSize()) {
         Scaffold(Modifier.fillMaxSize().nestedScroll(scroll), topBar = topBar, contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = { DockBar(dock, peek, query, onQuery, searching, onSearching, above, aboveVisible) }, content = content)
+            bottomBar = { DockBar(dock, peek, query, onQuery, searching, onSearching, above, aboveVisible, actions) }, content = content)
         PeekCard(peek)
     }
 }
 
 @Composable
 private fun DockBar(dock: DockModel, peek: PeekState, query: String, onQuery: (String) -> Unit, searching: Boolean, onSearching: (Boolean) -> Unit,
-    above: (@Composable () -> Unit)?, aboveVisible: Boolean) {
+    above: (@Composable () -> Unit)?, aboveVisible: Boolean, actions: (@Composable RowScope.() -> Unit)?) {
     val ground = MaterialTheme.colorScheme.background
     // The list fades out before it reaches the dock instead of showing in slices around it.
     Surface(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.35f to ground)).navigationBarsPadding().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), shape = RoundedCornerShape(24.dp),
@@ -157,6 +159,7 @@ private fun DockBar(dock: DockModel, peek: PeekState, query: String, onQuery: (S
         Column {
             if (above != null) AnimatedVisibility(aboveVisible && !searching, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { above() }
             if (searching) SearchField(query, onQuery, dock.searchHint, onClose = { onSearching(false) }, onScan = dock.onScan)
+            else if (actions != null) Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
             else Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 DockTab(AppSymbol.PILL, "Medicines", dock.tab == MainTab.MEDICINES, 0, dock.medicineChoices, peek) { dock.onTab(MainTab.MEDICINES) }
                 DockTab(AppSymbol.RECEIPT, "Purchases", dock.tab == MainTab.PURCHASES, dock.waiting, dock.purchaseChoices, peek) { dock.onTab(MainTab.PURCHASES) }

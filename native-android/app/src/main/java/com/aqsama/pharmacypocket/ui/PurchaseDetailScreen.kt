@@ -32,7 +32,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 @Composable
-internal fun PurchaseDetailScreen(model: PurchasesModel, id: String, destinationName: String, onBack: () -> Unit, onPaste: () -> Unit, onApply: () -> Unit,
+internal fun PurchaseDetailScreen(model: PurchasesModel, id: String, onBack: () -> Unit, onPaste: () -> Unit, onApply: () -> Unit,
     onOpenMedicine: (String) -> Unit, onDelete: (PurchaseList) -> Unit) {
     val list = model.find(id)?.takeIf { it.deletedAt == null }
     val context = LocalContext.current; val view = LocalView.current
@@ -71,7 +71,7 @@ internal fun PurchaseDetailScreen(model: PurchasesModel, id: String, destination
         val waiting = list?.waiting?.size ?: 0
         if (waiting > 0) Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
             Button(onClick = { Haptics.action(view); onApply() }, modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 52.dp)) {
-                Text("Add $waiting to $destinationName", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Add $waiting ${if (waiting == 1) "item" else "items"} to medicines", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }) { padding ->

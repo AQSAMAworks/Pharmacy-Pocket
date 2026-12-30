@@ -66,6 +66,8 @@ private sealed interface Destination {
     data class Purchase(val id: String) : Destination
     data class Paste(val into: String?) : Destination
     data class ApplyPurchase(val id: String) : Destination
+    /** Everything selected on Home. */
+    data object Move : Destination
     data class Editor(val medicineId: String?, val category: String?, val initialCapture: String? = null, val name: String? = null) : Destination
     data class Detail(val medicineId: String) : Destination
 }
@@ -82,6 +84,7 @@ private val navSaver = listSaver<androidx.compose.runtime.snapshots.SnapshotStat
                 Destination.Settings -> put("screen", "settings")
                 Destination.Categories -> put("screen", "categories")
                 Destination.Trash -> put("screen", "trash")
+                Destination.Move -> put("screen", "move")
                 Destination.SpreadsheetSettings -> put("screen", "spreadsheetSettings")
                 Destination.SpreadsheetImport -> put("screen", "spreadsheetImport")
                 is Destination.Editor -> {
@@ -109,6 +112,7 @@ private val navSaver = listSaver<androidx.compose.runtime.snapshots.SnapshotStat
                     "settings" -> Destination.Settings
                     "categories" -> Destination.Categories
                     "trash" -> Destination.Trash
+                    "move" -> Destination.Move
                     "spreadsheetSettings" -> Destination.SpreadsheetSettings
                     "spreadsheetImport" -> Destination.SpreadsheetImport
                     "editor" -> Destination.Editor(text("medicineId"), text("category"), text("capture"), text("name"))
@@ -170,8 +174,6 @@ fun PharmacyApp(baseRepository: PharmacyRepository, incoming: Incoming? = null, 
     var purchaseQuery by rememberSaveable { mutableStateOf("") }
     var purchaseSearching by rememberSaveable { mutableStateOf(false) }
     fun idOf(key: String): String? = key.takeUnless { it == MAIN_LIST_KEY }
-    /** Where bought items go unless another list is chosen. */
-    val stockKey = selectedListId?.takeIf { id -> !allManual && importedLists.any { it.id == id && !it.imported } } ?: MAIN_LIST_KEY
     suspend fun selectedSnapshot(): AppSnapshot {
         if (!allManual) return repository.loadSnapshot()
         val manualSnapshots = medicationLists(importedLists, mainName).filter { !it.imported }.map { it to repositoryFor(it.id).loadSnapshot() }
@@ -226,7 +228,7 @@ fun PharmacyApp(baseRepository: PharmacyRepository, incoming: Incoming? = null, 
     }
 
     fun openList(id: String?) {
-        movingMedicine = null; trashItems = null; snapshot = null
+        movingMedicine = null; trashItems = null; snapshot = null; home.selected = null
         homeIndexModel.clear(); selectedListId = id; loadAttempt++
     }
 
@@ -444,6 +446,55 @@ fun PharmacyApp(baseRepository: PharmacyRepository, incoming: Incoming? = null, 
         }
     }
 
+    fun trashSelected(ids: List<String>) {
+        if (busy || ids.isEmpty()) return
+        busy = true
+        val target = repository
+        fun show(result: AppSnapshot) { if (selectedListId == target.listId) snapshot = result }
+        scope.launch {
+            try {
+                show(withContext(NonCancellable) { target.setTrashed(ids, true) })
+                home.selected = null; Haptics.confirm(view)
+                undoable("${ids.size} moved to Trash") { show(withContext(NonCancellable) { target.setTrashed(ids, false) }) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { Haptics.reject(view); errorMessage = error.message ?: "These medicines could not be moved to Trash." }
+            finally { busy = false }
+        }
+    }
+
+    fun moveSelected(key: String, moves: List<MedicineMove>, remove: Boolean, takePrices: Boolean) {
+        if (busy) return
+        busy = true
+        val source = repository
+        val sourceKey = selectedListId ?: MAIN_LIST_KEY
+        val destination = repositoryFor(idOf(key))
+        val name = allLists.firstOrNull { it.key == key }?.name.orEmpty()
+        fun show(result: AppSnapshot) { if (selectedListId == source.listId) snapshot = result }
+        scope.launch {
+            try {
+                // The purchases a medicine came from follow it, so its history doesn't break.
+                val (result, rows) = withContext(NonCancellable) {
+                    val result = source.moveMedicines(moves, destination, remove, takePrices)
+                    var rows = emptyMap<String, String>()
+                    if (remove) purchases.attempt { rows = purchases.store.followMedicines(result.arrived.map { (from, to) -> ListMedicineRef(sourceKey, from).encode() to ListMedicineRef(key, to).encode() }.toMap()) }
+                    result to rows
+                }
+                home.selected = null; show(result.source); Haptics.confirm(view)
+                result.photosAdded.forEach { bumpPhotoVersion(photoVersions, it) }
+                busy = false; pop()
+                undoable("${moves.size} ${if (remove) "moved" else "copied"} to $name") {
+                    show(withContext(NonCancellable) {
+                        destination.revertMedicines(result.previous, result.created, result.photosAdded)
+                        if (rows.isNotEmpty()) purchases.attempt { purchases.store.pointRowsAt(rows) }
+                        if (remove) source.setTrashed(moves.map { it.sourceId }, false) else source.loadSnapshot()
+                    })
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { Haptics.reject(view); errorMessage = error.message ?: "These medicines could not be moved." }
+            finally { busy = false }
+        }
+    }
+
     fun deletePurchase(list: PurchaseList) {
         purchases.run({
             val gone = backStack.filter { (it.destination as? Destination.Purchase)?.id == list.id || (it.destination as? Destination.Paste)?.into == list.id }
@@ -522,6 +573,41 @@ fun PharmacyApp(baseRepository: PharmacyRepository, incoming: Incoming? = null, 
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Exception) { Haptics.reject(view); errorMessage = error.message ?: "These items could not be added." }
+            finally { busy = false }
+        }
+    }
+
+    /** A purchase that becomes a medicine list of its own, to be priced and then moved wherever it belongs. */
+    fun makeListFromPurchase(list: PurchaseList, plan: ApplyPlan, name: String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val created = withContext(NonCancellable) {
+                    val created = listStore.createManual(name)
+                    try {
+                        val target = baseRepository.forList(created.id, false).also { repositories[created.id] = it }
+                        target.setCurrency(list.currency); target.saveMedicines(plan.saved)
+                        val now = System.currentTimeMillis()
+                        val marked = list.copy(lines = list.lines.map { line -> plan.medicineOfLine[line.id]?.let { line.copy(medicineRef = ListMedicineRef(created.id, it).encode(), appliedAt = now) } ?: line })
+                        if (purchases.attempt { purchases.store.save(marked) }) created else { listStore.setDeleted(created.id, true); null }
+                    } catch (failure: Exception) { listStore.setDeleted(created.id, true); throw failure }
+                } ?: return@launch
+                reloadLists(); Haptics.confirm(view)
+                busy = false; selectList(created.id)
+                undoable("“${created.name}” made with ${plan.saved.size} ${if (plan.saved.size == 1) "medicine" else "medicines"}") {
+                    withContext(NonCancellable) {
+                        listStore.setDeleted(created.id, true)
+                        purchases.attempt {
+                            val current = purchases.store.lists().firstOrNull { it.id == list.id } ?: return@attempt
+                            purchases.store.save(current.copy(lines = current.lines.map { if (it.medicineRef?.startsWith("${created.id}::") == true) it.copy(medicineRef = null, appliedAt = null) else it }))
+                        }
+                    }
+                    if (selectedListId == created.id) selectList(null)
+                    forget(created.id); reloadLists()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { Haptics.reject(view); errorMessage = error.message ?: "This list could not be made." }
             finally { busy = false }
         }
     }
@@ -638,11 +724,15 @@ fun PharmacyApp(baseRepository: PharmacyRepository, incoming: Incoming? = null, 
                                 onShare = { items -> shareMedicines(listName, current, items) }, onAddFromSearch = { newMedicine(home.category, name = it) }, onPasteList = { openPaste() },
                                 loadPhoto = { id -> if (allManual) ListMedicineRef.decode(id).let { repositoryFor(idOf(it.listKey)).loadPhoto(it.medicineId) } else repository.loadPhoto(id) },
                                 photoVersions = photoVersions,
+                                onMoveSelected = if (allManual) null else { { snackbarHostState.currentSnackbarData?.dismiss(); push(Destination.Move) } }, onTrashSelected = ::trashSelected,
+                                invoice = remember(purchases.all, selectedListId) { selectedListId?.takeIf { !allManual }?.let { id -> purchases.active.filter { list -> list.lines.any { it.medicineRef?.startsWith("$id::") == true } }.singleOrNull() } },
+                                onOpenInvoice = { purchases.active.firstOrNull { list -> list.lines.any { it.medicineRef?.startsWith("$selectedListId::") == true } }?.let { push(Destination.Purchase(it.id)) } },
+                                onDeleteList = allLists.firstOrNull { it.id == selectedListId && it.id != null }?.let { list -> { deleteList(list) } },
                             )
                         }
                     }
 
-                    is Destination.Purchase -> PurchaseDetailScreen(purchases, destination.id, allLists.firstOrNull { it.key == stockKey }?.name.orEmpty(), onBack = ::pop,
+                    is Destination.Purchase -> PurchaseDetailScreen(purchases, destination.id, onBack = ::pop,
                         onPaste = { openPaste(destination.id) }, onApply = { push(Destination.ApplyPurchase(destination.id)) },
                         onOpenMedicine = { ref -> ListMedicineRef.decode(ref).let { openIn(it.listKey, Destination.Detail(it.medicineId)) } }, onDelete = ::deletePurchase)
 
@@ -663,7 +753,18 @@ fun PharmacyApp(baseRepository: PharmacyRepository, incoming: Incoming? = null, 
                     is Destination.ApplyPurchase -> {
                         val list = purchases.find(destination.id)
                         if (list == null) LaunchedEffect(purchases.all) { if (purchases.all != null) pop() }
-                        else ApplyPurchaseScreen(list, purchases.active, allLists, stockKey, busy, loadSnapshot = { repositoryFor(idOf(it)).loadSnapshot() }, onBack = { if (!busy) pop() }, onApply = { key, plan -> applyPurchase(list, key, plan) })
+                        else ApplyPurchaseScreen(list, purchases.active, allLists,
+                            // The rest of an invoice goes where its first rows went.
+                            list.lines.firstNotNullOfOrNull { it.medicineRef }?.let { ListMedicineRef.decode(it).listKey } ?: NEW_LIST_KEY, busy,
+                            loadSnapshot = { if (it == NEW_LIST_KEY) AppSnapshot(emptyList(), PharmacyDefaults.categories, false, list.currency, current.themePreference, showCosts = current.showCosts) else repositoryFor(idOf(it)).loadSnapshot() },
+                            onBack = { if (!busy) pop() }, onApply = { key, plan, name -> if (key == NEW_LIST_KEY) makeListFromPurchase(list, plan, name) else applyPurchase(list, key, plan) })
+                    }
+
+                    Destination.Move -> {
+                        val chosen = current.items.filter { it.id in home.selected.orEmpty() }
+                        if (chosen.isEmpty() || allManual) LaunchedEffect(Unit) { if (!busy) pop() }
+                        else MoveScreen(chosen, selectedList?.name ?: mainName, current.currency, current.showCosts, repository.isImportedList, allLists.filter { !it.imported && it.id != selectedListId }, busy,
+                            loadSnapshot = { repositoryFor(idOf(it)).loadSnapshot() }, onBack = { if (!busy) pop() }, onMove = ::moveSelected)
                     }
 
                     Destination.SpreadsheetImport, Destination.SpreadsheetSettings -> SpreadsheetImportScreen(
@@ -889,7 +990,7 @@ fun PharmacyApp(baseRepository: PharmacyRepository, incoming: Incoming? = null, 
                 onCapture = { if (allManual) ListMedicineRef.decode(id).let { openIn(it.listKey, Destination.Detail(it.medicineId)); quickCaptureId = it.medicineId } else quickCaptureId = id },
                 onSavePrice = if (item.imported) null else { price -> savePrice(id, price) },
                 onStock = if (item.imported) null else { count -> setStock(id, count) },
-                onTransfer = if (allManual) null else { { startTransfer(item) } }, onTrash = if (allManual) null else { { moveToTrash(item) } })
+                onTransfer = if (allManual) null else { { startTransfer(item) } }, onSelect = if (allManual) null else { { home.selected = setOf(id) } }, onTrash = if (allManual) null else { { moveToTrash(item) } })
         }
         if (scanning && current != null) MedicineCameraScreen(
             title = "Find or add a medicine", existingCodes = emptySet(),
@@ -926,11 +1027,14 @@ fun PharmacyApp(baseRepository: PharmacyRepository, incoming: Incoming? = null, 
                 MoveToMainSheet(item, main, importedLists.filter { it.id != selectedListId }, busy, onDismiss = { movingMedicine = null },
                     onTransfer = { destinationId, removeSource, name, price, category, mergeId ->
                         val destinationRepository = repositoryFor(destinationId)
+                        val newId = "manual-${UUID.randomUUID()}"
+                        val from = ListMedicineRef(selectedListId ?: MAIN_LIST_KEY, item.id).encode(); val to = ListMedicineRef(destinationId ?: MAIN_LIST_KEY, mergeId ?: newId).encode()
                         runOperation(successMessage = if (mergeId != null) "Medication merged" else if (removeSource) "Medication moved" else "Medication copied", onSuccess = {
                             movingMedicine = null
                             if (removeSource) removeMedicineDestinations(item.id)
                             if (mergeId != null) bumpPhotoVersion(photoVersions, mergeId)
-                        }) { repository.transferMedication(item.id, destinationRepository, removeSource, name, price, category, mergeId, priceSpecified = true) }
+                        }) { repository.transferMedication(item.id, destinationRepository, removeSource, name, price, category, mergeId, priceSpecified = true, newId = newId)
+                            .also { if (removeSource) purchases.attempt { purchases.store.followMedicines(mapOf(from to to)) } } }
                     }, mainAvailable = selectedListId != null, mainName = mainName,
                     loadDestination = { repositoryFor(it).loadSnapshot() })
             }

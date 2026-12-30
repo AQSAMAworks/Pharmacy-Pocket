@@ -9,6 +9,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,7 +66,7 @@ private fun buildRows(items: List<Medicine>): List<HomeRow> = buildList {
 
 /** What narrows the list. Kept above the screen, so the dock can set it from anywhere. */
 @Stable
-internal class HomeState(category: String = "all", subcategory: String? = null, sort: MedicineSort = MedicineSort.DEFAULT, query: String = "", favorites: Boolean = false, attention: Attention? = null, searching: Boolean = false) {
+internal class HomeState(category: String = "all", subcategory: String? = null, sort: MedicineSort = MedicineSort.DEFAULT, query: String = "", favorites: Boolean = false, attention: Attention? = null, searching: Boolean = false, selected: Set<String>? = null) {
     var category by mutableStateOf(category)
     var subcategory by mutableStateOf(subcategory)
     var sort by mutableStateOf(sort)
@@ -71,6 +74,8 @@ internal class HomeState(category: String = "all", subcategory: String? = null, 
     var favorites by mutableStateOf(favorites)
     var attention by mutableStateOf(attention)
     var searching by mutableStateOf(searching)
+    /** The medicines chosen to be moved or deleted together; null while nothing is being chosen. */
+    var selected by mutableStateOf(selected)
 
     val narrowed: Boolean get() = category != "all" || subcategory != null || query.isNotBlank() || favorites || attention != null
     fun clear() { category = "all"; subcategory = null; query = ""; searching = false; favorites = false; attention = null }
@@ -78,8 +83,8 @@ internal class HomeState(category: String = "all", subcategory: String? = null, 
 
     companion object {
         val Saver = listSaver<HomeState, String>(
-            save = { listOf(it.category, it.subcategory ?: "\u0000", it.sort.name, it.query, it.favorites.toString(), it.attention?.name.orEmpty(), it.searching.toString()) },
-            restore = { v -> HomeState(v[0], v[1].takeUnless { it == "\u0000" }, runCatching { MedicineSort.valueOf(v[2]) }.getOrDefault(MedicineSort.DEFAULT), v[3], v[4].toBoolean(), Attention.entries.firstOrNull { it.name == v[5] }, v[6].toBoolean()) },
+            save = { listOf(it.category, it.subcategory ?: "\u0000", it.sort.name, it.query, it.favorites.toString(), it.attention?.name.orEmpty(), it.searching.toString()) + it.selected?.let { ids -> listOf("selecting") + ids }.orEmpty() },
+            restore = { v -> HomeState(v[0], v[1].takeUnless { it == "\u0000" }, runCatching { MedicineSort.valueOf(v[2]) }.getOrDefault(MedicineSort.DEFAULT), v[3], v[4].toBoolean(), Attention.entries.firstOrNull { it.name == v[5] }, v[6].toBoolean(), if (v.size > 7) v.drop(8).toSet() else null) },
         )
     }
 }
@@ -105,6 +110,13 @@ internal fun HomeScreen(
     onPasteList: () -> Unit,
     loadPhoto: suspend (String) -> ByteArray?,
     photoVersions: Map<String, Int>,
+    /** Null where medicines of several lists are shown together. */
+    onMoveSelected: (() -> Unit)?,
+    onTrashSelected: (List<String>) -> Unit,
+    /** The one invoice this list was made from. */
+    invoice: PurchaseList?,
+    onOpenInvoice: () -> Unit,
+    onDeleteList: (() -> Unit)?,
 ) {
     val view = LocalView.current
     val listState = rememberLazyListState()
@@ -130,13 +142,25 @@ internal fun HomeScreen(
     LaunchedEffect(filterKey) {
         if (filterKey != lastFilterKey) { lastFilterKey = filterKey; if (listState.firstVisibleItemIndex > 0) listState.scrollToItem(0) }
     }
-    BackHandler(state.searching || state.narrowed) {
+    val selected = state.selected
+    BackHandler(selected != null && !state.searching) { state.selected = null }
+    BackHandler(selected == null && state.narrowed || state.searching) {
         if (state.searching || state.query.isNotEmpty()) { state.query = ""; state.searching = false } else state.clear()
     }
 
     DockScaffold(dock, state.query, { state.query = it }, state.searching, { state.searching = it },
         topBar = {
-            MainTopBar(listName, when {
+            if (selected != null) {
+                val all = visible.isNotEmpty() && visible.all { it.id in selected }
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { state.selected = null }) { AppIcon(AppSymbol.CLOSE, "Stop selecting") }
+                        Text("${selected.size} selected", Modifier.weight(1f).padding(horizontal = 4.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground)
+                        IconButton(onClick = { state.searching = true }) { AppIcon(AppSymbol.SEARCH, "Search while selecting") }
+                        TextButton(onClick = { Haptics.selection(view); val shown = visible.mapTo(hashSetOf()) { it.id }; state.selected = if (all) selected - shown else selected + shown }) { Text(if (all) "None" else "All") }
+                    }
+                }
+            } else MainTopBar(listName, when {
                 sortedIndexState == null -> "Preparing list…"
                 visible.size != snapshot.items.size -> "${visible.size} of ${snapshot.items.size} medicines"
                 else -> "${visible.size} ${if (visible.size == 1) "medicine" else "medicines"}"
@@ -148,10 +172,28 @@ internal fun HomeScreen(
         above = {
             CategoryChips(snapshot, state, categoryCounts, if (imported) emptyList() else subcategories.map { it.key to it.label }, onSelect = { Haptics.selection(view); state.category = it; state.subcategory = null }, onSubcategory = { Haptics.selection(view); state.subcategory = it })
         },
+        actions = if (selected == null) null else {
+            {
+                Button(onClick = { onMoveSelected?.invoke() }, enabled = selected.isNotEmpty() && onMoveSelected != null, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { AppIcon(AppSymbol.MOVE, modifier = Modifier.size(20.dp)); Spacer(Modifier.size(8.dp)); Text("Move or copy", maxLines = 1) }
+                TextButton(onClick = { onTrashSelected(selected.toList()) }, enabled = selected.isNotEmpty(), colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error), modifier = Modifier.heightIn(min = 48.dp)) { AppIcon(AppSymbol.TRASH, modifier = Modifier.size(20.dp)); Spacer(Modifier.size(6.dp)); Text("Trash", maxLines = 1) }
+            }
+        },
     ) { padding ->
         // An empty list would forget how far it was scrolled.
         if (sortedIndexState == null) { androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(padding).padding(16.dp)); return@DockScaffold }
         LazyColumn(Modifier.fillMaxSize(), listState, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
+            if (invoice != null && selected == null) item(key = "invoice") {
+                Surface(onClick = onOpenInvoice, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AppIcon(AppSymbol.RECEIPT, tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f)) {
+                            Text("The invoice of this list", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                            Text(listOfNotNull(formatDay(invoice.date), invoice.photos.size.takeIf { it > 0 }?.let { if (it == 1) "1 photo" else "$it photos" }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        AppIcon(AppSymbol.NEXT, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
             state.attention?.let { attention ->
                 item(key = "attention") {
                     Surface(shape = RoundedCornerShape(16.dp), color = cautionContainer, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
@@ -165,6 +207,7 @@ internal fun HomeScreen(
             if (rows.isEmpty()) item(key = "empty") {
                 if (snapshot.items.isEmpty()) EmptyNote(AppSymbol.PILL, "Nothing here yet", "Add a medicine with +, paste a list, or add a purchase and its items come here with their cost.") {
                     androidx.compose.material3.OutlinedButton(onClick = onPasteList, modifier = Modifier.padding(top = 8.dp)) { AppIcon(AppSymbol.PASTE, modifier = Modifier.size(18.dp)); Spacer(Modifier.size(8.dp)); Text("Paste a list") }
+                    onDeleteList?.let { TextButton(onClick = it) { Text("Delete this empty list") } }
                 } else EmptyNote(AppSymbol.SEARCH, "No medicines found", if (state.query.isBlank()) "Nothing matches these filters." else "Nothing matches “${state.query.trim()}”.") {
                     if (state.category != "all" || state.subcategory != null || state.favorites || state.attention != null) TextButton(onClick = { val query = state.query; val searching = state.searching; state.clear(); state.query = query; state.searching = searching }) { Text(if (state.query.isBlank()) "Clear filters" else "Search the whole list") }
                     if (state.query.isNotBlank() && !imported) TextButton(onClick = { onAddFromSearch(state.query.trim()) }) { Text("Add “${state.query.trim().take(40)}”") }
@@ -177,11 +220,14 @@ internal fun HomeScreen(
                             MedicineCard(
                                 item = row.item, category = categoryById(row.item.category, snapshot.categories), large = snapshot.largeText, currency = snapshot.currency,
                                 first = row.first, last = row.last,
-                                onOpen = { Haptics.action(view); onOpenMedicine(row.item.id) },
+                                onOpen = {
+                                    if (selected == null) { Haptics.action(view); onOpenMedicine(row.item.id) }
+                                    else { Haptics.selection(view); state.selected = if (row.item.id in selected) selected - row.item.id else selected + row.item.id }
+                                },
                                 onMore = { Haptics.hold(view); onMore(row.item) },
                                 onFavorite = { Haptics.selection(view); onToggleFavorite(row.item) },
                                 loadPhoto = loadPhoto, photoVersion = photoVersions[row.item.id] ?: 0,
-                                onSavePrice = { price -> onSavePrice(row.item.id, price) }, showCosts = snapshot.showCosts,
+                                onSavePrice = if (selected != null) null else { price -> onSavePrice(row.item.id, price) }, showCosts = snapshot.showCosts, selected = selected?.let { row.item.id in it },
                             )
                         }
                     }
@@ -194,7 +240,8 @@ internal fun HomeScreen(
         onSort = { state.sort = it; controlsOpen = false; Haptics.selection(view) }, onLargeText = onSetLargeText,
         onReset = { state.clear(); state.sort = MedicineSort.DEFAULT; controlsOpen = false }, onDismiss = { controlsOpen = false },
         showCosts = snapshot.showCosts, onShowCosts = onSetShowCosts,
-        shareLabel = if (visible.isEmpty()) null else if (visible.size == snapshot.items.size) "Share this list" else "Share these ${visible.size} medicines", onShare = { controlsOpen = false; onShare(visible.map { it }) })
+        shareLabel = if (visible.isEmpty()) null else if (visible.size == snapshot.items.size) "Share this list" else "Share these ${visible.size} medicines", onShare = { controlsOpen = false; onShare(visible.map { it }) },
+        onSelect = if (onMoveSelected == null || visible.isEmpty()) null else { { controlsOpen = false; state.selected = emptySet() } })
 }
 
 /** The run's category and subcategory, with how many it holds. */

@@ -20,7 +20,7 @@ import com.aqsama.pharmacypocket.data.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun QuickActionsSheet(item: Medicine, currency: String, showCosts: Boolean, onDismiss: () -> Unit, onEdit: () -> Unit, onCapture: () -> Unit,
-    onSavePrice: (suspend (Long) -> Unit)?, onStock: ((Long) -> Unit)?, onTransfer: (() -> Unit)?, onTrash: (() -> Unit)?) {
+    onSavePrice: (suspend (Long) -> Unit)?, onStock: ((Long) -> Unit)?, onTransfer: (() -> Unit)?, onSelect: (() -> Unit)?, onTrash: (() -> Unit)?) {
     var pricing by rememberSaveable { mutableStateOf(false) }
     val view = LocalView.current
     // The price takes the place of the sheet, so one Back or one tap outside closes everything.
@@ -46,6 +46,7 @@ internal fun QuickActionsSheet(item: Medicine, currency: String, showCosts: Bool
             SheetRow(AppSymbol.EDIT, "Edit") { onDismiss(); onEdit() }
             SheetRow(AppSymbol.CAMERA, "Photo or package code", if (item.hasPhoto) "Has a photo" else null) { onDismiss(); onCapture() }
             onTransfer?.let { SheetRow(AppSymbol.MOVE, "Copy, move or merge") { onDismiss(); it() } }
+            onSelect?.let { SheetRow(AppSymbol.CHECK, "Select more", "Move or delete several at once") { onDismiss(); it() } }
             onTrash?.let { SheetRow(AppSymbol.TRASH, "Move to Trash", danger = true) { onDismiss(); it() } }
         }
     }
