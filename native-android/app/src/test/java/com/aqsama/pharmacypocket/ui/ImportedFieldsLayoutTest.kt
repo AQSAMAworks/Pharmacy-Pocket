@@ -56,7 +56,7 @@ class ImportedFieldsLayoutTest {
             PharmacyPocketTheme(ThemePreference.LIGHT) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.7f), LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Box(Modifier.width(300.dp).verticalScroll(rememberScrollState())) {
-                        MedicineCard(item, Category("Pain", "Pain", "ألم", "#758790"), true, "IQD", true, true,
+                        MedicineCard(item, Category("Pain", "Pain", "ألم", "#758790"), true, "IQD",
                             {}, {}, {}, { null }, 0)
                     }
                 }

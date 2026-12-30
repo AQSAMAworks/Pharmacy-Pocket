@@ -113,7 +113,7 @@ class MedicineCardLayoutTest {
                             MedicineCard(
                                 item = item.copy(hasPhoto = hasPhoto),
                                 category = Category("tablets", "Tablets & strips", "حبوب", "#758790"),
-                                large = large, currency = "IQD", first = true, last = true,
+                                large = large, currency = "IQD",
                                 onOpen = { opens++ }, onMore = { actions++ },
                                 onFavorite = { favorites++ },
                                 loadPhoto = { photoResult.await() }, photoVersion = 0,
@@ -127,8 +127,8 @@ class MedicineCardLayoutTest {
         val originalNameBounds = compose.onNodeWithText(item.name, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { hasPhoto = true }
         val pendingPhoto = compose.onNodeWithTag("card").fetchSemanticsNode().boundsInRoot
-        // Ordinary text must stay as compact as the card without a photo.
-        if (!large) assertEquals(withoutPhoto.height, pendingPhoto.height, 0.5f)
+        // Beside a photo a long price takes two columns, and never more room than one more row.
+        if (!large) assertTrue("${withoutPhoto.height} and ${pendingPhoto.height}", pendingPhoto.height <= withoutPhoto.height + 60f)
 
         if (invalidPhoto) {
             photoResult.complete(if (corruptPhoto) byteArrayOf(1, 2, 3, 4) else null)

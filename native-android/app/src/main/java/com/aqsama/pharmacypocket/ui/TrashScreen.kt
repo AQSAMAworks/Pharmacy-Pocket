@@ -53,6 +53,8 @@ fun TrashScreen(
     val view = LocalView.current
     var query by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<TrashedMedicine?>(null) }
+    // Those that moved live in another list now, and would be there twice.
+    val returning = trashItems.orEmpty().count { !it.moved }
     var confirmRestoreAll by remember { mutableStateOf(false) }
     var confirmEmpty by remember { mutableStateOf(false) }
 
@@ -123,7 +125,7 @@ fun TrashScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Button(
-                                    enabled = !busy,
+                                    enabled = !busy && returning > 0,
                                     onClick = {
                                         Haptics.action(view)
                                         confirmRestoreAll = true
@@ -231,7 +233,7 @@ fun TrashScreen(
                                         fontWeight = FontWeight.Bold,
                                     )
                                     Text(
-                                        "Deleted ${formatDeletedDate(trashed.deletedAt)}",
+                                        "${if (trashed.moved) "Moved to another list" else "Deleted"} ${formatDeletedDate(trashed.deletedAt)}",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 12.sp,
                                     )
@@ -342,8 +344,8 @@ fun TrashScreen(
     if (confirmRestoreAll) {
         PocketDialog(
             onDismissRequest = { if (!busy) confirmRestoreAll = false },
-            title = { Text("Restore all ${trashItems?.size ?: 0} medicines?") },
-            text = { Text("All items in Trash will become active again.") },
+            title = { Text("Restore $returning ${if (returning == 1) "medicine" else "medicines"}?") },
+            text = { Text("They go back to this list." + when (val stay = (trashItems?.size ?: 0) - returning) { 0 -> ""; 1 -> " One that moved to another list stays here."; else -> " $stay that moved to another list stay here." }) },
             dismissButton = {
                 TextButton(
                     enabled = !busy,

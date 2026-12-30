@@ -23,7 +23,7 @@ internal enum class AppSymbol(val resource: Int) {
     SEARCH(R.drawable.ic_search), SETTINGS(R.drawable.ic_settings), GEAR(R.drawable.ic_gear), STAR(R.drawable.ic_star),
     TRASH(R.drawable.ic_trash), FIELDS(R.drawable.ic_fields), CATEGORY(R.drawable.ic_category),
     NOTES(R.drawable.ic_notes), EXPAND(R.drawable.ic_expand), COLLAPSE(R.drawable.ic_collapse),
-    PILL(R.drawable.ic_pill), RECEIPT(R.drawable.ic_receipt), BOX(R.drawable.ic_box),
+    PILL(R.drawable.ic_pill), RECEIPT(R.drawable.ic_receipt), PRICE(R.drawable.ic_price), BOX(R.drawable.ic_box),
     SHARE(R.drawable.ic_share), PASTE(R.drawable.ic_paste), PHOTO(R.drawable.ic_photo),
     CALENDAR(R.drawable.ic_calendar), WARNING(R.drawable.ic_warning), ROTATE(R.drawable.ic_rotate),
     MINUS(R.drawable.ic_minus), SEND(R.drawable.ic_send), STAR_FILLED(R.drawable.ic_star_filled),

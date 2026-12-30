@@ -40,6 +40,7 @@ class AppScreensCaptureTest {
     @Before fun bindMain() { Dispatchers.setMain(Handler(Looper.getMainLooper()).asCoroutineDispatcher()) }
     @After fun resetMain() { Dispatchers.resetMain() }
 
+    private lateinit var backs: androidx.activity.OnBackPressedDispatcher
     private fun capture(name: String) { compose.waitForIdle(); compose.saveTopWindow("app-$name") }
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
@@ -58,6 +59,7 @@ class AppScreensCaptureTest {
             }
             compose.setContent {
                 val density = LocalDensity.current
+                backs = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
                 CompositionLocalProvider(LocalDensity provides Density(density.density, scale), LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                     Box(if (width > 0) Modifier.width(width.dp) else Modifier) { PharmacyApp(base) }
                 }
@@ -95,7 +97,11 @@ class AppScreensCaptureTest {
         app {
             compose.onNodeWithContentDescription("Lists and settings").performClick()
             waitFor("to finish"); capture("drawer")
+            compose.runOnUiThread { backs.onBackPressed() }; compose.waitUntil(15_000) { ShadowLooper.idleMainLooper(); compose.onAllNodesWithText("Backup & restore").fetchSemanticsNodes().none { it.boundsInRoot.width > 0 && it.boundsInRoot.left >= 0 } }
+            compose.onNodeWithContentDescription("Lists and settings").performClick(); waitFor("to finish"); compose.waitForIdle()
             tap("Settings"); compose.waitForIdle(); capture("settings")
+            tap("Purple"); compose.waitUntil(15_000) { ShadowLooper.idleMainLooper(); it.appearance().color == ColorTheme.PURPLE }
+            capture("settings-purple"); back(); compose.waitForIdle(); capture("home-purple")
         }
     }
 
@@ -103,32 +109,80 @@ class AppScreensCaptureTest {
         seedPurchases()
         app(ThemePreference.DARK) {
             capture("home-dark")
-            tap("Purchases"); waitFor("Rafid Pharma"); capture("purchases-dark")
+            compose.onNodeWithContentDescription("Purchases").performClick(); waitFor("Rafid Pharma"); capture("purchases-dark")
             tap("Rafid Pharma 70412"); waitFor("Items"); capture("purchase-dark")
             compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasText("Sorbamint loz *24"))
             compose.onNodeWithText("Sorbamint loz *24").performClick(); waitFor("Item name"); capture("purchase-line-dark")
         }
     }
 
+    @Test fun themesInTheDark() {
+        seedPurchases()
+        PharmacyRepository(context).let { base -> runBlocking { base.setColorTheme(ColorTheme.BLUE); base.setPureBlack(true) }; base.close() }
+        app(ThemePreference.DARK) { base ->
+            assertEquals(Appearance(ThemePreference.DARK, ColorTheme.BLUE, true), base.appearance()); capture("home-blue-black")
+            tap("Calmodine 500 mg tab 2*10"); compose.waitForIdle(); capture("detail-blue-black")
+        }
+    }
+
+    /** What the search doesn't find here may be in another list. */
+    @Test fun searchFindsOtherListsAndOpensTheMedicineThere() {
+        val lists = ImportedListStore(context)
+        val made = runBlocking { lists.createManual("Second shelf") }
+        PharmacyRepository(context, made.id, false).let { other -> runBlocking { other.seedImportedList(listOf(CaptureFixtures.medicines[0].copy(id = "far-1", name = "Farolax 10 mg tab"))) }; other.close() }
+        app {
+            compose.onNodeWithContentDescription("Search medicines").performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("farolax")
+            waitFor("In other lists"); capture("search-elsewhere")
+            tap("Farolax 10 mg tab"); waitFor("Stock and cost")
+            back(); waitFor("Second shelf")
+        }
+    }
+
+    /** Every price of an invoice typed one after another, then the whole list moved without choosing anything. */
+    @Test fun pricesOneAfterAnotherThenEverythingMoves() = app { base ->
+        PocketShare.copy(context, "reply", CaptureFixtures.invoice)
+        compose.onNodeWithContentDescription("Purchases").performClick(); compose.waitForIdle()
+        compose.onNodeWithContentDescription("Add purchase").performClick(); compose.waitForIdle()
+        compose.onAllNodesWithText("Paste a list").onLast().performClick()
+        waitFor("Save 6 items"); tap("Save 6 items"); waitFor("Add 6 items to a list"); tap("Add 6 items to a list")
+        waitFor("Make a list of 6 items"); tap("Make a list of 6 items"); waitFor("Set prices · 6 left"); tap("Set prices · 6 left")
+        waitFor("1 of 6"); waitFor("same price"); capture("prices")
+        tap("1,500 · same price"); capture("prices-typed")
+        compose.onNodeWithTag("price-next").performClick(); waitFor("2 of 6")
+        compose.onNodeWithText("Skip for now").performClick(); waitFor("3 of 6")
+        repeat(4) { compose.onNodeWithTag("price-input").performTextInput("20000"); compose.onNodeWithTag("price-next").performClick(); waitFor(if (it == 3) "5 priced, 1 left" else "${it + 4} of 6") }
+        capture("prices-done")
+        tap("Move all to another list"); waitFor("Move 6 medicines")
+        // The phone's own Back, not the arrow.
+        compose.runOnUiThread { backs.onBackPressed() }; waitFor("The invoice of this list")
+        assertFalse("Turning back leaves nothing selected", shown("6 selected"))
+        compose.onAllNodesWithContentDescription("Add ${CaptureFixtures.medicines[0].name} to favorites").onFirst().performClick(); compose.waitForIdle()
+        compose.waitUntil(15_000) { ShadowLooper.idleMainLooper(); compose.onAllNodesWithContentDescription("Remove ${CaptureFixtures.medicines[0].name} from favorites").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("The next change must not open the move screen again", shown("The invoice of this list"))
+        tap("Move all"); waitFor("Move 5 to My medications"); tap("Move 5 to My medications"); waitFor("5 moved to My medications")
+        assertEquals(20_000L, runBlocking { base.loadSnapshot().items.single { it.name == "Sorbamint loz *24" }.official })
+    }
+
     @Test fun narrowRightToLeftWithLargeText() {
         seedPurchases()
         app(width = 320, scale = 1.5f, rtl = true) {
             capture("home-narrow")
-            tap("Purchases"); waitFor("Rafid Pharma"); capture("purchases-narrow")
+            compose.onNodeWithContentDescription("Purchases").performClick(); waitFor("Rafid Pharma"); capture("purchases-narrow")
         }
     }
 
     /** The whole trip an invoice makes: an agent's reply, a purchase list, the shelf, and back again. */
     @Test fun pastedInvoiceBecomesStockAndCanBeUndone() = app { base ->
         val before = runBlocking { base.loadSnapshot().items.associateBy { it.id } }
-        tap("Purchases"); compose.waitForIdle(); capture("purchases-empty")
+        compose.onNodeWithContentDescription("Purchases").performClick(); compose.waitForIdle(); capture("purchases-empty")
         PocketShare.copy(context, "reply", CaptureFixtures.invoice)
         compose.onNodeWithContentDescription("Add purchase").performClick(); compose.waitForIdle(); capture("add-purchase")
         compose.onAllNodesWithText("Paste a list").onLast().performClick()
         waitFor("Save 6 items"); capture("paste")
         tap("Save 6 items")
-        waitFor("Add 6 items to medicines"); capture("purchase")
-        tap("Add 6 items to medicines"); waitFor("Make a list of 6 items"); capture("apply-new-list")
+        waitFor("Add 6 items to a list"); capture("purchase")
+        tap("Add 6 items to a list"); waitFor("Make a list of 6 items"); capture("apply-new-list")
         compose.onAllNodesWithText("My medications").onFirst().performClick()
         waitFor("Is it the same medicine?"); capture("apply")
         tap("Add 5 items")
@@ -171,11 +225,11 @@ class AppScreensCaptureTest {
         val before = runBlocking { base.loadSnapshot().items.associateBy { it.id } }
         val calmodine = CaptureFixtures.medicines[0]
         PocketShare.copy(context, "reply", CaptureFixtures.invoice)
-        tap("Purchases"); compose.waitForIdle()
+        compose.onNodeWithContentDescription("Purchases").performClick(); compose.waitForIdle()
         compose.onNodeWithContentDescription("Add purchase").performClick(); compose.waitForIdle()
         compose.onAllNodesWithText("Paste a list").onLast().performClick()
         waitFor("Save 6 items"); tap("Save 6 items")
-        waitFor("Add 6 items to medicines"); tap("Add 6 items to medicines")
+        waitFor("Add 6 items to a list"); tap("Add 6 items to a list")
         waitFor("Make a list of 6 items"); tap("Make a list of 6 items")
         waitFor("The invoice of this list"); capture("list-from-invoice")
         val made = runBlocking { ImportedListStore(context).lists().single() }
@@ -194,7 +248,7 @@ class AppScreensCaptureTest {
             compose.onNodeWithContentDescription("Actions for ${calmodine.name}").performClick(); compose.waitForIdle()
             tap("Select more"); waitFor("1 selected"); tap("All"); waitFor("6 selected"); capture("selecting")
             tap("Move or copy"); waitFor("Already there, updated"); capture("move")
-            assertTrue(shown("Sells 1,500 → 1,750")); assertTrue(shown("Stock 0 → 22"))
+            assertTrue(shown("1,500 → 1,750")); assertTrue(shown("0 → 22"))
             tap("Move 5 to My medications")
             waitFor("5 moved to My medications"); capture("moved")
             val after = runBlocking { base.loadSnapshot().items }

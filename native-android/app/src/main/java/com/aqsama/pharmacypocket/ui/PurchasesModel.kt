@@ -46,7 +46,10 @@ internal class PurchasesModel(context: Context) : ViewModel() {
         busy = true
         try { work(); true } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.message ?: "This could not be saved."; false }
-        finally { runCatching { reload() }.onFailure { if (it is CancellationException) throw it; error = it.message; if (all == null) all = emptyList() }; busy = false }
+        finally {
+            try { runCatching { reload() }.onFailure { if (it is CancellationException) throw it; error = it.message; if (all == null) all = emptyList() } }
+            finally { busy = false }
+        }
     }
 
     /** Edits show at once; the write follows. */
@@ -99,8 +102,13 @@ internal fun sameInvoice(draft: PurchaseList, lists: List<PurchaseList>): Purcha
 /** New rows for a list that exists: photos, notes and what was already added to medicines stay with it. */
 internal fun replaceItems(old: PurchaseList, draft: PurchaseList): PurchaseList {
     val applied = old.lines.filter { it.appliedAt != null }.groupBy { productKey(it.name, it.company) }.mapValues { it.value.toMutableList() }
-    return draft.copy(id = old.id, createdAt = old.createdAt, photos = old.photos, note = draft.note.ifBlank { old.note }, lines = draft.lines.map { line ->
-        val before = applied[productKey(line.name, line.company)]?.let { matches -> (matches.firstOrNull { it.quantity == line.quantity } ?: matches.firstOrNull())?.also(matches::remove) }
+    val paired = draft.lines.map { line -> line to applied[productKey(line.name, line.company)]?.let { matches -> (matches.firstOrNull { it.quantity == line.quantity } ?: matches.firstOrNull())?.also(matches::remove) } }
+    // A corrected name is still the row that is already in stock when its numbers agree; asked again, it would be added twice.
+    val left = applied.values.flatten().toMutableList()
+    fun corrected(line: PurchaseLine) = left.filter { it.quantity == line.quantity && it.bonus == line.bonus && (it.paidPrice ?: java.math.BigDecimal.ZERO).compareTo(line.paidPrice ?: java.math.BigDecimal.ZERO) == 0 }
+        .maxByOrNull { productSimilarity(it.name, line.name) }?.takeIf { productSimilarity(it.name, line.name) >= 0.6 }?.also(left::remove)
+    return draft.copy(id = old.id, createdAt = old.createdAt, photos = old.photos, note = draft.note.ifBlank { old.note }, lines = paired.map { (line, exact) ->
+        val before = exact ?: corrected(line)
         if (before == null) line else line.copy(medicineRef = before.medicineRef, appliedAt = before.appliedAt)
     })
 }
@@ -109,8 +117,9 @@ internal fun acceptPlan(drafts: List<PurchaseDraft>, into: PurchaseList?, existi
     // Photos an agent assigned to a later list leave; whatever it didn't mention stays where it was taken.
     val claimed = drafts.map { draft -> draft.photoNumbers.mapNotNull { into?.photos?.getOrNull(it - 1)?.id } }
     var intoUsed = false
+    val taken = hashSetOf<String>()
     return drafts.mapIndexed { index, draft ->
-        val target = sameInvoice(draft.list, existing.filter { it.id != into?.id }) ?: into?.takeIf { !intoUsed }?.also { intoUsed = true }
+        val target = sameInvoice(draft.list, existing.filter { it.id != into?.id && it.id !in taken })?.also { taken += it.id } ?: into?.takeIf { !intoUsed }?.also { intoUsed = true }
         val list = if (target == null) draft.list else replaceItems(target, draft.list)
         AcceptedDraft(list, if (into == null || target?.id == into.id) emptyList() else claimed[index].filter { id -> claimed.take(index).none { id in it } })
     }

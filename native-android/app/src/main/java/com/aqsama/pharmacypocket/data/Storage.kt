@@ -189,6 +189,8 @@ internal class MedicineDatabase(context: Context, listId: String? = null) {
 
     fun loadTrash(): List<TrashedMedicine> {
         val result = mutableListOf<TrashedMedicine>()
+        // Only a move leaves a medicine both here and on this table.
+        val moved = excludedImportRows()
         open().rawQuery(
             "SELECT m.*, EXISTS(SELECT 1 FROM medicine_photos p WHERE p.medicine_id = m.id) AS has_photo FROM medicines m WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, sort_order ASC",
             null,
@@ -198,6 +200,7 @@ internal class MedicineDatabase(context: Context, listId: String? = null) {
                 result += TrashedMedicine(
                     medicine = medicineFromCursor(cursor),
                     deletedAt = cursor.getLong(deletedAt),
+                    moved = cursor.getString(cursor.getColumnIndexOrThrow("id")) in moved,
                 )
             }
         }
@@ -367,6 +370,8 @@ internal class MedicineDatabase(context: Context, listId: String? = null) {
                 "id = ? AND deleted_at IS NULL",
                 arrayOf(id),
             ) == 1
+            // One brought back by an older version still carries the mark of its move, and would be passed over by Restore all.
+            if (changed) db.delete("excluded_import_rows", "id = ?", arrayOf(id))
             db.setTransactionSuccessful()
             changed
         } finally {
@@ -385,6 +390,7 @@ internal class MedicineDatabase(context: Context, listId: String? = null) {
                 "id = ? AND deleted_at IS NOT NULL",
                 arrayOf(id),
             ) == 1
+            if (changed) db.delete("excluded_import_rows", "id = ?", arrayOf(id))
             db.setTransactionSuccessful()
             changed
         } finally {
@@ -429,7 +435,8 @@ internal class MedicineDatabase(context: Context, listId: String? = null) {
         db.beginTransaction()
         return try {
             val values = ContentValues().apply { putNull("deleted_at") }
-            val restored = db.update("medicines", values, "deleted_at IS NOT NULL", null)
+            // What was moved lives in another list now; bringing it back would count its packs twice.
+            val restored = db.update("medicines", values, "deleted_at IS NOT NULL AND id NOT IN (SELECT id FROM excluded_import_rows)", null)
             db.setTransactionSuccessful()
             restored
         } finally {
@@ -565,8 +572,10 @@ internal class MedicineDatabase(context: Context, listId: String? = null) {
         db.beginTransaction()
         try {
             ids.forEach { id ->
-                db.update("medicines", ContentValues().apply { if (trashed) put("deleted_at", System.currentTimeMillis()) else putNull("deleted_at") }, "id = ?", arrayOf(id))
-                if (!trashed) db.delete("excluded_import_rows", "id = ?", arrayOf(id))
+                val changed = db.update("medicines", ContentValues().apply { if (trashed) put("deleted_at", System.currentTimeMillis()) else putNull("deleted_at") }, "id = ?", arrayOf(id))
+                check(trashed || changed == 1) { "This can't be undone any more: Trash was emptied." }
+                // Thrown away or brought back by hand, it is no longer one that lives in another list.
+                db.delete("excluded_import_rows", "id = ?", arrayOf(id))
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -647,6 +656,11 @@ private class PreferenceStore(private val context: Context, private val listId: 
     /** Purchase prices can be put away while a customer is looking at the screen. */
     fun showCosts(): Boolean = prefs.getBoolean("show-costs", true)
     fun setShowCosts(value: Boolean) = prefs.edit().putBoolean("show-costs", value).apply()
+
+    fun colorTheme(): ColorTheme = ColorTheme.entries.firstOrNull { it.name == prefs.getString("color-theme", null) } ?: ColorTheme.GREEN
+    fun setColorTheme(value: ColorTheme) = prefs.edit().putString("color-theme", value.name).apply()
+    fun pureBlack(): Boolean = prefs.getBoolean("pure-black", false)
+    fun setPureBlack(value: Boolean) = prefs.edit().putBoolean("pure-black", value).apply()
 
     fun themePreference(): ThemePreference = runCatching {
         ThemePreference.valueOf(prefs.getString("theme-preference", ThemePreference.SYSTEM.name) ?: ThemePreference.SYSTEM.name)
@@ -734,7 +748,7 @@ class PharmacyRepository(private val context: Context, val listId: String? = nul
             currency = preferences.currency(),
             themePreference = globalPreferences.themePreference(),
             trashCount = database.trashCount(),
-            showCosts = globalPreferences.showCosts(),
+            showCosts = globalPreferences.showCosts(), colorTheme = globalPreferences.colorTheme(), pureBlack = globalPreferences.pureBlack(),
         )
     }
 
@@ -786,7 +800,7 @@ class PharmacyRepository(private val context: Context, val listId: String? = nul
                 .flatMap { item -> item.codes }
                 .mapTo(mutableSetOf()) { code -> code.value }
             val restoringCodes = mutableSetOf<String>()
-            database.loadTrash().forEach { trashed ->
+            database.loadTrash().filterNot { it.moved }.forEach { trashed ->
                 trashed.medicine.codes.forEach { code ->
                     require(code.value !in activeCodes && restoringCodes.add(code.value)) {
                         "One or more codes are already assigned to another medicine. Resolve code conflicts before restoring all."
@@ -1004,6 +1018,12 @@ class PharmacyRepository(private val context: Context, val listId: String? = nul
             snapshotUnsafe()
         }
     }
+
+    /** Read before the first list is, so the app never opens in another colour. */
+    fun appearance(): Appearance = Appearance(globalPreferences.themePreference(), globalPreferences.colorTheme(), globalPreferences.pureBlack())
+
+    suspend fun setColorTheme(value: ColorTheme): AppSnapshot = withContext(Dispatchers.IO) { mutex.withLock { globalPreferences.setColorTheme(value); snapshotUnsafe() } }
+    suspend fun setPureBlack(value: Boolean): AppSnapshot = withContext(Dispatchers.IO) { mutex.withLock { globalPreferences.setPureBlack(value); snapshotUnsafe() } }
 
     suspend fun setThemePreference(value: ThemePreference): AppSnapshot = withContext(Dispatchers.IO) {
         mutex.withLock {

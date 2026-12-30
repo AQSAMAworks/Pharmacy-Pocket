@@ -59,13 +59,13 @@ class ManualListLayoutTest {
         compose.setContent { PharmacyPocketTheme(ThemePreference.LIGHT) {
             LibraryDrawer(lists, selected, true, { selected = it }, { create = true }, {}, {}, {}, {}, {})
         } }
-        compose.onNodeWithText("Manual lists").assertIsDisplayed()
+        compose.onNodeWithText("My lists").assertIsDisplayed()
         compose.onNodeWithText("Imported lists").assertIsDisplayed()
-        compose.onNodeWithText("All manual lists").performTouchInput { click() }
+        compose.onNodeWithText("All my lists").performTouchInput { click() }
         compose.runOnIdle { assertEquals(ALL_MANUAL_LISTS, selected) }
         compose.onNodeWithText("Stock").performTouchInput { click() }
         compose.runOnIdle { assertEquals("stock", selected) }
-        compose.onNodeWithContentDescription("Create manual list").performClick()
+        compose.onNodeWithContentDescription("Create a list").performClick()
         compose.runOnIdle { assertTrue(create) }
         capture("manual-list-sidebar")
     }
@@ -118,7 +118,7 @@ class ManualListLayoutTest {
             compose.setContent { PharmacyPocketTheme(ThemePreference.LIGHT) { PharmacyApp(base) } }
             compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("Lists and settings").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription("Lists and settings").performClick()
-            compose.onNodeWithText("All manual lists").performClick()
+            compose.onNodeWithText("All my lists").performClick()
             compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("Add medicine").fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasScrollToIndexAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
                 .performScrollToNode(hasText("Special stock  0"))
@@ -167,11 +167,11 @@ class ManualListLayoutTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f), LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Box(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
                     MedicineCard(medicine.copy(importedFields = listOf(cost), listLabel = "Stock", displayCurrency = "USD"), PharmacyDefaults.categories[2],
-                        true, "IQD", false, true, {}, {}, {}, { null }, 0)
+                        true, "IQD", {}, {}, {}, { null }, 0)
                 }
             }
         } }
-        compose.onNodeWithText("Purchase price").assertExists()
+        compose.onNodeWithText("Purchase").assertExists()
         compose.onNodeWithText("950.25").assertExists()
         compose.onNodeWithText("USD", substring = true).assertExists()
         compose.onNodeWithText("Stock", substring = true).assertExists()

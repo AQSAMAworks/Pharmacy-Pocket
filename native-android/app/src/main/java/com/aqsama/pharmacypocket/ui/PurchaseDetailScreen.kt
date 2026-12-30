@@ -33,7 +33,7 @@ import java.util.UUID
 
 @Composable
 internal fun PurchaseDetailScreen(model: PurchasesModel, id: String, onBack: () -> Unit, onPaste: () -> Unit, onApply: () -> Unit,
-    onOpenMedicine: (String) -> Unit, onDelete: (PurchaseList) -> Unit) {
+    onOpenMedicine: (String) -> Unit, onDelete: (PurchaseList) -> Unit, listExists: (String) -> Boolean = { true }) {
     val list = model.find(id)?.takeIf { it.deletedAt == null }
     val context = LocalContext.current; val view = LocalView.current
     val scope = rememberCoroutineScope(); val scroll = rememberLazyListState()
@@ -71,7 +71,7 @@ internal fun PurchaseDetailScreen(model: PurchasesModel, id: String, onBack: () 
         val waiting = list?.waiting?.size ?: 0
         if (waiting > 0) Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
             Button(onClick = { Haptics.action(view); onApply() }, modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 52.dp)) {
-                Text("Add $waiting ${if (waiting == 1) "item" else "items"} to medicines", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Add $waiting ${if (waiting == 1) "item" else "items"} to a list", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }) { padding ->
@@ -107,7 +107,7 @@ internal fun PurchaseDetailScreen(model: PurchasesModel, id: String, onBack: () 
                         }
                         warnings.firstNotNullOfOrNull { it.fix }?.let { fix ->
                             Row(Modifier.padding(start = 38.dp, end = 8.dp, bottom = 4.dp)) {
-                                TextButton(onClick = { Haptics.confirm(view); model.save(list.copy(lines = list.lines.map { if (it.id == fix.id) fix else it })) }) { Text("Use ${formatAmount(fix.total!!)}") }
+                                FilledTonalButton(onClick = { Haptics.confirm(view); model.save(list.copy(lines = list.lines.map { if (it.id == fix.id) fix else it })) }) { Text("Use ${formatAmount(fix.total!!)}") }
                                 if (list.photos.isNotEmpty()) TextButton(onClick = { viewer = 0 }) { Text("Look at the photo") }
                             }
                         }
@@ -123,6 +123,16 @@ internal fun PurchaseDetailScreen(model: PurchasesModel, id: String, onBack: () 
             } else if (list.lines.isNotEmpty() && list.printedTotal != null) item(key = "checked") {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppIcon(AppSymbol.CHECK, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp)); Text("Every row and the total match the invoice", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            // Its medicines went away with a list. Undone here, the rows wait again and can go to another one.
+            val stranded = list.lines.filter { line -> line.medicineRef?.let { !listExists(ListMedicineRef.decode(it).listKey) } == true }
+            if (stranded.isNotEmpty()) item(key = "stranded") {
+                Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), shape = RoundedCornerShape(18.dp), color = cautionContainer) {
+                    Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+                        Text("${stranded.size} ${if (stranded.size == 1) "item was" else "items were"} added to a list that is deleted now", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        TextButton(onClick = { Haptics.confirm(view); model.save(list.copy(lines = list.lines.map { if (it in stranded) it.copy(medicineRef = null, appliedAt = null) else it })) }) { Text("Add ${if (stranded.size == 1) "it" else "them"} to another list") }
+                    }
                 }
             }
             if (list.lines.isNotEmpty()) {
@@ -233,7 +243,7 @@ internal fun SheetRow(symbol: AppSymbol, label: String, detail: String? = null, 
 internal fun FormField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, suffix: String? = null, error: String? = null, hint: String? = null,
     keyboard: KeyboardType = KeyboardType.Text, lines: Int = 1, placeholder: String? = null) {
     OutlinedTextField(value, onChange, modifier.fillMaxWidth(), label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, suffix = suffix?.let { { Text(it) } }, isError = error != null, placeholder = placeholder?.let { { Text(it, maxLines = 1) } },
-        supportingText = (error ?: hint)?.let { { Text(it) } }, singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else lines + 3, keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        supportingText = (error ?: hint)?.let { { Text(it) } }, singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else lines + 3, keyboardOptions = KeyboardOptions(keyboardType = keyboard), visualTransformation = if (keyboard == KeyboardType.Number) GroupedDigits else androidx.compose.ui.text.input.VisualTransformation.None,
         textStyle = LocalTextStyle.current.copy(textDirection = if (keyboard == KeyboardType.Text) TextDirection.Content else TextDirection.Ltr))
 }
 

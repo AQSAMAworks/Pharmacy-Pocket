@@ -29,8 +29,10 @@ data class PurchaseLine(
 ) {
     val units: Long get() = (quantity ?: 0) + (bonus ?: 0)
     val amount: BigDecimal? get() = total ?: price?.let { cost -> quantity?.let { cost.multiply(BigDecimal(it)) } }
+    /** What was paid for one unit, worked out from the row's total when the invoice doesn't print it. */
+    val paidPrice: BigDecimal? get() = price ?: quantity?.takeIf { it > 0 }?.let { total?.divide(BigDecimal(it), 3, java.math.RoundingMode.HALF_UP) }
     /** What a unit really cost once the free ones are counted. */
-    val netPrice: BigDecimal? get() = if ((bonus ?: 0) > 0 && units > 0) amount?.divide(BigDecimal(units), 2, java.math.RoundingMode.HALF_UP) else price
+    val netPrice: BigDecimal? get() = if ((bonus ?: 0) > 0 && units > 0) amount?.divide(BigDecimal(units), 2, java.math.RoundingMode.HALF_UP) else paidPrice
 }
 
 data class PurchasePhoto(val id: String, val version: Int = 0)

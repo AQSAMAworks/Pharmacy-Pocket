@@ -2,7 +2,12 @@ package com.aqsama.pharmacypocket.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -29,14 +34,13 @@ import java.math.BigDecimal
 @Composable
 internal fun EmptySellingPrice(currency: String, onSave: suspend (Long) -> Unit, modifier: Modifier = Modifier, name: String? = null, cost: BigDecimal? = null, light: Boolean = false) {
     var open by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { open = true }, modifier = modifier.testTag("empty-selling-price")) {
-        Text("Add price", color = if (light) androidx.compose.ui.graphics.Color(0xFFB8F0CB) else androidx.compose.ui.graphics.Color.Unspecified)
-    }
+    if (light) TextButton(onClick = { open = true }, modifier = modifier.testTag("empty-selling-price")) { Text("Add price", color = priceInk) }
+    else FilledTonalButton(onClick = { open = true }, modifier = modifier.testTag("empty-selling-price"), shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Add price", maxLines = 1, softWrap = false, letterSpacing = 0.sp) }
     if (open) SellingPriceDialog(currency, onSave, onDismiss = { open = false }, name = name, cost = cost)
 }
 
 @Composable
-internal fun SellingPriceDialog(currency: String, onSave: suspend (Long) -> Unit, onDismiss: () -> Unit, initial: Long? = null, name: String? = null, cost: BigDecimal? = null, suggestion: Long? = null) {
+internal fun SellingPriceDialog(currency: String, onSave: suspend (Long) -> Unit, onDismiss: () -> Unit, initial: Long? = null, name: String? = null, cost: BigDecimal? = null, suggestion: Long? = null, written: String? = null) {
     // The old price starts selected, so typing replaces it instead of landing beside it.
     var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(initial?.toString().orEmpty().let { TextFieldValue(it, TextRange(0, it.length)) }) }
     val input = field.text
@@ -68,20 +72,21 @@ internal fun SellingPriceDialog(currency: String, onSave: suspend (Long) -> Unit
         onDismissRequest = { if (!saving) onDismiss() },
         title = {
             if (name == null) Text("Pack price")
-            else Text(name, Modifier.fillMaxWidth(), textAlign = nameSide(name), style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            else Text(name, Modifier.fillMaxWidth(), textAlign = nameSide(name), style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Content), fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
         },
         text = {
             Column {
             OutlinedTextField(
                 value = field, onValueChange = { if (it.text != field.text) error = null; field = it },
-                label = { Text("Pack price") }, suffix = { Text(currency) }, singleLine = true,
-                enabled = !saving,
+                label = { Text("Pack price") }, suffix = { Text(currency) }, singleLine = true, textStyle = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                enabled = !saving, visualTransformation = GroupedDigits,
                 isError = error != null || input.isNotBlank() && value == null,
                 supportingText = { if (error != null) Text(error!!) else if (input.isNotBlank() && value == null) Text("Whole numbers only") else note?.let { Text(it) } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { save() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("selling-price-input"),
             )
+            written?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             suggestion?.takeIf { it != value }?.let { price -> TextButton(onClick = { field = price.toString().let { TextFieldValue(it, TextRange(it.length)) } }) { Text("Use ${formatPrice(price)} to keep the same margin") } }
             }
             LaunchedEffect(Unit) {
@@ -91,7 +96,7 @@ internal fun SellingPriceDialog(currency: String, onSave: suspend (Long) -> Unit
                 keyboard?.show()
             }
         },
-        confirmButton = { TextButton(onClick = { save() }, enabled = value != null && !saving, modifier = Modifier.testTag("selling-price-save")) { Text(if (saving) "Saving…" else "Save") } },
+        confirmButton = { Button(onClick = { save() }, enabled = value != null && !saving, modifier = Modifier.testTag("selling-price-save")) { Text(if (saving) "Saving…" else "Save") } },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !saving, modifier = Modifier.testTag("selling-price-cancel")) { Text("Cancel") } },
     )
 }

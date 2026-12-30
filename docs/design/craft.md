@@ -15,11 +15,14 @@ The person reads Arabic and English mixed in one line; the interface is English.
 
 ## Structure
 
-- Two places under the thumb: **Medicines** and **Purchases**, with search and add beside them in one dock. The dock exists because both are used
-  while standing, and because floating buttons used to cover the stars.
+- **Medicines is the app.** Under the thumb there is only what is used while a customer waits: categories, a wide search with the camera in it, and add.
+- **Purchases** happen about weekly, sitting down. They are a screen of their own behind the receipt icon at the top, whose number says how many are unfinished,
+  and the first row of the side menu. They were a tab in the bottom bar at first; the owner found that place unsuitable (2026-12-30).
 - The sidebar holds what is rare or needs attention: lists, paste, backups, Trash, settings.
 - A purchase is a document with its photos, never a kind of medicine list. It feeds a list through one reviewed, undoable step.
-- A card answers job 1 and shows optional facts only when filled. Rare actions sit behind hold or the ⋮ button.
+- A card answers job 1. Every fact has a fixed place in a grid, label above number, so the eye goes down one column. A wrapping line of facts was tried and
+  rejected: the owner read the older two-column card faster (2026-12-30). Rare actions sit behind hold or the ⋮ button.
+- An invoice's list offers its next two steps on top: set prices one after another, then move all.
 
 ## Decisions
 
@@ -30,6 +33,10 @@ The person reads Arabic and English mixed in one line; the interface is English.
   with a suggestion that keeps the old margin.
 - **Expiry:** the earlier date stays while older packs are there or were never counted. The row says which date wins.
 - **Colour:** red is for what is past, this month, or loses money. Amber is for soon. Nothing else is coloured to be noticed.
+- **Themes** change the ground and the accent, never category, amber or red. All meet 4.5:1. The owner asked for them (2026-12-30).
+- **The price has its colour.** The pack price is the only number in the theme's accent, so the eye lands on it. Tapping it opens the medicine like the rest of the
+  card; an invisible edit button under the largest number was removed. A cost never stands beside a selling price.
+- **The dot on the menu** means packs on the shelf that are past their date or will be this month. Everything else waits in the menu without a mark.
 - **Two currencies never mix silently.** Adding waits for the person to say both names mean the same money.
 - **A purchase becomes a new list by default**, because that is how the owner works (2026-12-30). Adding straight to an older list is one tap away.
 - **Moving many** updates what the other list already has instead of making a second copy, and says every change first.
@@ -39,8 +46,9 @@ The person reads Arabic and English mixed in one line; the interface is English.
 
 ## Moved or replaced
 
+- Holding the Medicines tab for All, Favourites or Expiring went away with the tab. Favourites is the star beside the categories, the rest is in the side menu.
 - One-tap edit and camera on each card moved to hold/⋮. Floating buttons became the dock. Trash moved out of Notes in the editor to ⋮.
 
 ## Awaiting the owner's verdict
 
-- The feel of holding a card, the dock's height, the new detail screen, and the camera-to-agent trip on a real phone.
+- The new card grid, the place of Purchases, the themes, going through prices one by one, the feel of holding a card, the new detail screen, and the camera-to-agent trip on a real phone.

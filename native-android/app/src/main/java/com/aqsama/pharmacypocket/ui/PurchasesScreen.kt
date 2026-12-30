@@ -35,7 +35,7 @@ private fun totals(lists: List<PurchaseList>): String = lists.groupBy { it.curre
 
 @Composable
 internal fun PurchasesScreen(model: PurchasesModel, dock: DockModel, query: String, onQuery: (String) -> Unit, searching: Boolean, onSearching: (Boolean) -> Unit,
-    onMenu: () -> Unit, onOpen: (String) -> Unit, onPaste: () -> Unit, photos: PhotoSource, onBack: () -> Unit) {
+    onOpen: (String) -> Unit, onPaste: () -> Unit, photos: PhotoSource, onBack: () -> Unit) {
     var waitingOnly by rememberSaveable { mutableStateOf(false) }
     var bin by rememberSaveable { mutableStateOf(false) }
     val lists = model.active
@@ -50,7 +50,7 @@ internal fun PurchasesScreen(model: PurchasesModel, dock: DockModel, query: Stri
             lists.isEmpty() -> "Invoices, item by item"
             shown.size != lists.size -> "${shown.size} of ${lists.size} lists"
             else -> "${lists.size} ${if (lists.size == 1) "list" else "lists"} · ${totals(lists)}"
-        }, onMenu) {
+        }, onBack, back = true) {
             if (waiting > 0) TopToggle(AppSymbol.WARNING, if (waitingOnly) "Unfinished lists only, on" else "Show unfinished lists only", waitingOnly) { waitingOnly = !waitingOnly }
         }
     }) { padding ->

@@ -117,8 +117,6 @@ class MedicineMediaFlowTest {
                         category = category,
                         large = true,
                         currency = snapshot.currency,
-                        first = true,
-                        last = true,
                         onOpen = {},
                         onMore = {},
                         onFavorite = {},
@@ -275,7 +273,7 @@ class MedicineMediaFlowTest {
                     MedicineCard(
                         item = snapshot.items.single { it.id == id },
                         category = snapshot.categories.first { it.id == medicine.category },
-                        large = false, currency = snapshot.currency, first = true, last = true,
+                        large = false, currency = snapshot.currency,
                         onOpen = { screen = "detail" }, onMore = {}, onFavorite = {},
                         loadPhoto = repository::loadPhoto, photoVersion = 1,
                     )
