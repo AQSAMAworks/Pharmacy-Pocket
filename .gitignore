@@ -28,3 +28,12 @@ dist/
 *.b64
 keystore.properties
 signing/
+# The public preview key is meant to be here.
+!native-android/signing/
+!native-android/signing/preview.jks
+
+# What CI and scripts/ship.py leave behind
+.ci/
+out/
+ci-evidence/
+__pycache__/

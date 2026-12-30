@@ -3,36 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val pharmacyVersion = rootProject.file("VERSION").readText().trim()
-val versionMatch = Regex("""^(\d+)\.(\d+)\.(\d+)$""").matchEntire(pharmacyVersion)
-    ?: throw GradleException("VERSION must contain MAJOR.MINOR.PATCH, for example 3.0.0.")
-val (majorText, minorText, patchText) = versionMatch.destructured
-val versionMajor = majorText.toLong()
-val versionMinor = minorText.toLong()
-val versionPatch = patchText.toLong()
-if (versionMinor > 999L || versionPatch > 9_999L) {
-    throw GradleException("VERSION minor must be <= 999 and patch must be <= 9999.")
-}
-val computedVersionCodeLong = versionMajor * 10_000_000L + versionMinor * 10_000L + versionPatch
-if (computedVersionCodeLong !in 1L..2_100_000_000L) {
-    throw GradleException("VERSION produces an Android versionCode outside the supported range.")
-}
-val computedVersionCode = computedVersionCodeLong.toInt()
-val buildVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: computedVersionCode
-if (buildVersionCode !in 1..2_100_000_000) {
-    throw GradleException("versionCode must be between 1 and 2100000000.")
-}
-
-val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
-val releaseKeystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull?.takeIf { it.isNotBlank() }
-val releaseKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull?.takeIf { it.isNotBlank() }
-val releaseKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull?.takeIf { it.isNotBlank() }
-val releaseSigningMissing = buildList {
-    if (releaseKeystorePath == null) add("ANDROID_KEYSTORE_PATH")
-    if (releaseKeystorePassword == null) add("ANDROID_KEYSTORE_PASSWORD")
-    if (releaseKeyAlias == null) add("ANDROID_KEY_ALIAS")
-    if (releaseKeyPassword == null) add("ANDROID_KEY_PASSWORD")
-}
+// scripts/ship.py settles the version of whatever CI builds. A build of your own is only ever a development build.
+val buildVersionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
+val buildVersionName = providers.gradleProperty("versionName").orNull ?: "3.0.0-local"
+val buildAbis = providers.gradleProperty("pharmacy.abis").orNull.orEmpty().split(",").filter { it.isNotBlank() }
 
 android {
     namespace = "com.aqsama.pharmacypocket"
@@ -45,22 +19,17 @@ android {
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = buildVersionCode
-        versionName = pharmacyVersion
+        versionName = buildVersionName
+        if (buildAbis.isNotEmpty()) ndk.abiFilters += buildAbis
     }
 
     signingConfigs {
         create("preview") {
-            // Intentionally public preview-only key. Never use for production.
+            // Intentionally public, so that anyone's preview or debug build installs over any other. Never for a release.
             storeFile = rootProject.file("signing/preview.jks")
             storePassword = "pharmacy-pocket-preview"
             keyAlias = "preview"
             keyPassword = "pharmacy-pocket-preview"
-        }
-        create("release") {
-            storeFile = file(releaseKeystorePath ?: "missing-release-keystore")
-            storePassword = releaseKeystorePassword ?: ""
-            keyAlias = releaseKeyAlias ?: ""
-            keyPassword = releaseKeyPassword ?: ""
         }
     }
 
@@ -74,7 +43,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            signingConfig = signingConfigs.getByName("preview")
             resValue("string", "app_name", "Pharmacy Pocket Dev")
         }
         release {
@@ -82,7 +51,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             resValue("string", "app_name", "Pharmacy Pocket")
-            signingConfig = signingConfigs.getByName("release")
+            // Left unsigned: the release key is only ever in the signing job of release.yml.
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -91,7 +60,6 @@ android {
         create("preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".native"
-            versionNameSuffix = "-preview"
             resValue("string", "app_name", "Pharmacy Pocket Preview")
             signingConfig = signingConfigs.getByName("preview")
         }
@@ -108,20 +76,6 @@ android {
             "/META-INF/LICENSE*",
             "/META-INF/NOTICE*",
         )
-    }
-}
-
-tasks.matching { it.name == "preReleaseBuild" }.configureEach {
-    doFirst {
-        if (releaseSigningMissing.isNotEmpty()) {
-            throw GradleException(
-                "Release signing is required. Missing environment variables: ${releaseSigningMissing.joinToString(", ")}",
-            )
-        }
-        val keystore = file(requireNotNull(releaseKeystorePath))
-        if (!keystore.isFile) {
-            throw GradleException("Release signing is required: ANDROID_KEYSTORE_PATH does not point to a readable file.")
-        }
     }
 }
 
@@ -157,6 +111,7 @@ dependencies {
 
 // Keep regression failures actionable in CI, including the state/semantics dump.
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    maxParallelForks = providers.gradleProperty("pharmacy.testForks").orNull?.toInt()?.coerceAtLeast(1) ?: 1
     testLogging {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         showStandardStreams = true
