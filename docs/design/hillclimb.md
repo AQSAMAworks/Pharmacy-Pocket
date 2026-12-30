@@ -11,7 +11,7 @@ Pharmacy Pocket is a single-activity native Android app in `native-android/`: Ko
 - **Data:** invented medicines only, at the volume of a real list (hundreds, long names, missing prices, several currencies, photos).
 - **Fast per-round checks:** `scripts/ci.sh`, or push and let CI run it.
 - **Release check:** the label `apk` on the pull request, which builds the shrunk preview and links it.
-- **Navigation & Back:** Back closes sheets, dialogs, the photo viewer and search before it leaves a screen.
+- **Navigation & Back:** Back closes an open sheet or dialog first, then goes back through the app's own stack (`PharmacyApp.kt`). It is held while a backup or a save is running. The home screen has no Back handling of its own, so Back there does not clear a search.
 - **Input:** the price fields open the numeric keyboard focused (`EmptySellingPriceDeviceTest` checks it on an emulator); Save and Edit stay pinned and above the keyboard; touch targets ≥ 48dp; prices, codes and dates keep their order inside Arabic text.
 - **Data boundaries:** backup and database formats stay readable, as `native-android/README.md` describes. An empty price stays empty and never becomes zero. Trash, merges and Replace keep their warnings.
 - **Reference:** June, by the rules in `reference/june/`. Take its structure and motion, not its look.
