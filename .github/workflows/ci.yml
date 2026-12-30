@@ -13,6 +13,8 @@ on:
     paths-ignore: &documentation
       - '**/*.md'
       - 'reference/**'
+      - '.agents/**'
+      - '.claude/**'
       - 'docs/**'
       - 'LICENSE'
   pull_request:

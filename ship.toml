@@ -3,7 +3,7 @@ name = "Pharmacy-Pocket"
 
 [ci]
 # Files that cannot change a build or a test. Everything else counts towards "these files already passed".
-ignore = ["*.md", "LICENSE", "docs/*", "reference/*"]
+ignore = ["*.md", "LICENSE", "docs/*", "reference/*", ".agents/*", ".claude/*"]
 
 [release]
 # The first native release. v1.2.0 and v2.5 were the Expo app, so this one is asked for by its number.

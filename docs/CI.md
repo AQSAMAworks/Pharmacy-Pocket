@@ -9,7 +9,7 @@ repository or organization variable `CI_RUNNER` to `ubuntu-latest` to move every
 | **Android 15 device tests** | Installs those same APKs on an emulator and runs `src/androidTest`. Nothing is compiled again. |
 | **Preview** | Only for what was merged and passed: builds the shrunk preview and puts it on the releases page. |
 
-- Changes that only touch documentation or `reference/` start nothing.
+- Changes that only touch documentation, `reference/` or the agent skills start nothing.
 - Files that already passed are not checked again, so merging an up-to-date pull request goes straight to its preview.
   `scripts/ship.py test --force` runs everything from clean.
 - The label `apk` on a pull request builds its shrunk preview on every push and links it in a comment.
