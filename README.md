@@ -8,6 +8,7 @@ Pharmacy Pocket is a native Android application written in Kotlin with Jetpack C
 - `scripts/ship.py`, `ship.toml` — test, build and release from anywhere.
 - `docs/CI.md` — what CI checks, and what it keeps between runs.
 - `docs/RELEASING.md` — previews, signing and releases.
+- `.agents/skills/` — `app-craft` and `ui-hillclimb`, for coding agents; `.claude/skills/` links to them. `docs/design/hillclimb.md` says how this app is captured and checked.
 
 The Android project intentionally remains under `native-android/`. Removing the obsolete Expo application makes the repository unambiguous without a path-only move that would add migration risk and noisy history.
 
