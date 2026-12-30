@@ -344,6 +344,16 @@ def build_tools():
     return max(root.iterdir(), key=lambda p: [int(n) for n in re.findall(r"\d+", p.name)])
 
 
+def rotation(settings):
+    """What lets a new key update apps signed with an older one, which `lineage` proves was followed by the new one."""
+    if not (lineage := settings["release"].get("lineage")):
+        return []
+    # Left to itself, apksigner keeps the old key for every phone before Android 13. Schemes 1 and 2, for phones before 9,
+    # know no lineage and would need the old key itself, so this is only for apps that start at Android 9.
+    return ["--lineage", ROOT / lineage, "--rotation-min-sdk-version", "28",
+            "--v1-signing-enabled", "false", "--v2-signing-enabled", "false"]
+
+
 def command_sign(args):
     """Signs every APK and AAB in a folder with the key in the environment, then checks what came out."""
     tools, folder = build_tools(), Path(args.folder)
@@ -359,7 +369,7 @@ def command_sign(args):
         summary("Signed with the preview key.\n")
     elif missing:
         fail(f"Missing signing secrets: {', '.join(missing)}. See docs/RELEASING.md")
-    out = Path(args.out)
+    out, rotated = Path(args.out), [] if args.preview else rotation(config())
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as directory:
         key = Path(directory) / "key"
@@ -370,7 +380,7 @@ def command_sign(args):
             if source.suffix == ".apk":
                 run(tools / "apksigner", "sign", "--ks", key, "--ks-key-alias", os.environ["ANDROID_KEY_ALIAS"],
                     "--ks-pass", "env:ANDROID_KEYSTORE_PASSWORD", "--key-pass", "env:ANDROID_KEY_PASSWORD",
-                    "--out", target, source)
+                    *rotated, "--out", target, source)
             else:
                 shutil.copyfile(source, target)
                 run("jarsigner", "-sigalg", "SHA256withRSA", "-digestalg", "SHA-256", "-keystore", key,
@@ -392,7 +402,8 @@ def verify(folder, package, version, code, certificate=None):
     for file in files:
         if file.suffix == ".apk":
             signers = output(tools / "apksigner", "verify", "--print-certs", file)
-            if certificate and f"certificate SHA-256 digest: {certificate}" not in signers:
+            # Every signer, as one APK can carry different ones for older and newer phones.
+            if certificate and set(re.findall(r"certificate SHA-256 digest: (\w+)", signers)) != {certificate}:
                 fail(f"{file.name} is not signed with the key that installed copies trust")
             badging = output(tools / "aapt2", "dump", "badging", file)
             wanted = f"package: name='{package}' versionCode='{code}' versionName='{version}'"

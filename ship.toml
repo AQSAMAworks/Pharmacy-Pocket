@@ -11,8 +11,10 @@ first_version = "3.0.0"
 package = "com.aqsama.pharmacypocket"
 # Builds that are no release are an app of their own, "Pharmacy Pocket Preview", which lives beside the real one.
 preview_package = "com.aqsama.pharmacypocket.native"
-# Add `certificate = "…"`, the SHA-256 of the release key in small letters without colons, before the first release:
-# nothing is published without it, nor when it is signed with another key. docs/RELEASING.md says how.
+# The SHA-256 of the release certificate (docs/RELEASING.md). Nothing signed otherwise is published.
+certificate = "4aebef451376e4185c7d17478f2ac511987c829cb92925bd7c25517be6500c4b"
+# Proof, by the key of the Expo app, that this one follows it: so a release updates v1.2.0 and v2.5 and keeps their data.
+lineage = "native-android/signing/lineage"
 
 # A public key, kept in the repository so that anyone's preview installs over any other. Never used for a release.
 [release.preview_key]

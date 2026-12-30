@@ -177,6 +177,29 @@ class Announcing(unittest.TestCase):
         self.assertTrue(text.startswith("- Change number 0 of many\n- "))
 
 
+class Signing(unittest.TestCase):
+    NEW, OLD = "a" * 64, "b" * 64
+
+    def check(self, signers):
+        said = {"apksigner": signers, "aapt2": "package: name='app' versionCode='5' versionName='1.0.0'"}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(ship, "build_tools", return_value=Path("tools")), \
+                mock.patch.object(ship, "output", side_effect=lambda tool, *_: said[tool.name]), mock.patch("builtins.print"):
+            (Path(folder) / "App.apk").write_bytes(b"x")
+            ship.verify(Path(folder), "app", "1.0.0", "5", self.NEW)
+
+    def test_refuses_an_apk_that_any_phone_would_see_under_another_key(self):
+        new, old = (f"certificate SHA-256 digest: {key}" for key in (self.NEW, self.OLD))
+        self.check(f"Signer #1 {new}")
+        for signers in ("", f"Signer #1 {old}", f"Signer (minSdkVersion=33) {new}\nSigner (maxSdkVersion=32) {old}"):
+            with self.assertRaises(SystemExit):
+                self.check(signers)
+
+    def test_a_new_key_follows_an_old_one_only_where_ship_toml_says_so(self):
+        self.assertEqual([], ship.rotation({"release": {}}))
+        flags = ship.rotation({"release": {"lineage": "signing/lineage"}})
+        self.assertEqual(["--lineage", ship.ROOT / "signing/lineage"], flags[:2])
+
+
 class Publishing(unittest.TestCase):
     PLACE = "https://github.com/me/app/releases/download/v0.2.0"
 
